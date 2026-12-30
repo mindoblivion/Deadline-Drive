@@ -1,0 +1,236 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  js-tests:
+    name: JS unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:js
+
+  firestore-rules:
+    name: Firestore rules tests (emulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      # firebase-tools >= 16 refuses to start the emulator on Java < 25.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Cache Firebase emulator binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: firebase-emulators-${{ runner.os }}-
+      - run: npm ci --no-audit --no-fund
+      # Emulator on 127.0.0.1:8085 (firebase.json). demo-* project id = fully offline.
+      - run: npm run test:rules
+
+  android:
+    name: Gradle (unit tests, debug + R8 release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      # debug.keystore is gitignored but the (do-not-modify) debugConfig signingConfig expects it.
+      - name: Create CI debug keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storetype PKCS12 \
+              -alias androiddebugkey -storepass android -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      # google-services.json is not committed. GoogleAuthHelper needs R.string.default_web_client_id,
+      # which the google-services plugin generates from it. Use the GOOGLE_SERVICES_JSON secret
+      # (raw JSON or base64) when set; otherwise write an offline placeholder so the build compiles.
+      # Placeholder builds have no working Firebase/Google Sign-In.
+      - name: Provide google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Using committed app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if echo "$GOOGLE_SERVICES_JSON" | head -c1 | grep -q '{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+            fi
+            echo "google-services.json from repo secret." >> "$GITHUB_STEP_SUMMARY"
+          else
+            PKG=$(sed -n 's/.*applicationId = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+            cat > app/google-services.json <<JSON
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "demo-deadline-drive",
+              "storage_bucket": "demo-deadline-drive.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+                  "android_client_info": { "package_name": "$PKG" }
+                },
+                "oauth_client": [
+                  { "client_id": "000000000000-ciplaceholder.apps.googleusercontent.com", "client_type": 3 }
+                ],
+                "api_key": [ { "current_key": "AIzaSyCI-PLACEHOLDER-NOT-A-REAL-KEY-0000" } ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": [
+                      { "client_id": "000000000000-ciplaceholder.apps.googleusercontent.com", "client_type": 3 }
+                    ]
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          JSON
+            echo "⚠️ No GOOGLE_SERVICES_JSON secret: built with a placeholder Firebase config (sign-in/Firestore won't work in these APKs)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The release signingConfig reads KEYSTORE_PATH / STORE_PASSWORD / KEY_PASSWORD from env.
+      # With repo secrets -> real upload key. Without (forks, or secrets not added yet) ->
+      # throwaway key so assembleRelease still exercises R8; that APK is NOT for Play.
+      - name: Prepare release signing
+        id: signing
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # All three secrets or none: a partial set would silently fall back to the throwaway key.
+          n=0
+          [ -n "$RELEASE_KEYSTORE_BASE64" ] && n=$((n+1)) || echo "missing secret: RELEASE_KEYSTORE_BASE64"
+          [ -n "$SECRET_STORE_PASSWORD" ] && n=$((n+1)) || echo "missing secret: STORE_PASSWORD"
+          [ -n "$SECRET_KEY_PASSWORD" ] && n=$((n+1)) || echo "missing secret: KEY_PASSWORD"
+          if [ "$n" -ne 0 ] && [ "$n" -ne 3 ]; then
+            echo "::error::Release signing secrets are partially set ($n/3). Set all three or none."
+            exit 1
+          fi
+          if [ "$n" -eq 3 ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload-key.jks"
+            {
+              echo "KEYSTORE_PATH=$RUNNER_TEMP/upload-key.jks"
+              echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD"
+              echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "real=true" >> "$GITHUB_OUTPUT"
+            echo "Using real upload key from repo secrets." >> "$GITHUB_STEP_SUMMARY"
+          else
+            PW="$(openssl rand -hex 16)"
+            echo "::add-mask::$PW"
+            keytool -genkeypair -keystore my-upload-key.jks -storetype PKCS12 \
+              -alias upload -storepass "$PW" -keypass "$PW" \
+              -keyalg RSA -keysize 2048 -validity 1 \
+              -dname "CN=CI throwaway NOT FOR PLAY,O=Deadline Drive CI,C=US"
+            {
+              echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks"
+              echo "STORE_PASSWORD=$PW"
+              echo "KEY_PASSWORD=$PW"
+            } >> "$GITHUB_ENV"
+            echo "real=false" >> "$GITHUB_OUTPUT"
+            echo "⚠️ Release signing secrets absent: release APK signed with a throwaway key (NOT-FOR-PLAY)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Unit tests + debug + release (R8)
+        run: ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace
+
+      - name: Bundle release (AAB)
+        if: steps.signing.outputs.real == 'true'
+        run: ./gradlew bundleRelease --stacktrace
+
+      - name: APK sizes
+        if: always()
+        run: |
+          {
+            echo "### APK / AAB sizes"
+            echo '```'
+            find app/build/outputs -name '*.apk' -o -name '*.aab' | xargs -r ls -l
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          find app/build/outputs -name '*.apk' -o -name '*.aab' | xargs -r ls -l
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload R8 mapping.txt
+        uses: actions/upload-artifact@v5
+        with:
+          name: r8-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload release APK (throwaway key)
+        if: steps.signing.outputs.real != 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: app-release-NOT-FOR-PLAY
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 7
+
+      - name: Upload release APK + AAB
+        if: steps.signing.outputs.real == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: app-release-signed
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+          retention-days: 7
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: test-reports
+          path: |
+            app/build/reports/
+            app/build/outputs/mapping/release/missing_rules.txt
+          retention-days: 7
+          if-no-files-found: ignore

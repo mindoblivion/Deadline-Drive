@@ -1,0 +1,18 @@
+{
+  "name": "deadline-drive-tests",
+  "private": true,
+  "description": "JS unit tests (Three.js game logic) and Firestore security-rules tests for Deadline Drive.",
+  "scripts": {
+    "test": "npm run test:js",
+    "test:js": "node --test \"app/src/test/js/*.mjs\"",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-no-project \"node --test firestore.test.js\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.5.1",
+    "firebase-tools": "^16.0.1"
+  }
+}
