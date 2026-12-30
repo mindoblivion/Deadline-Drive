@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deadline Drive — Privacy Policy</title>
+<meta name="robots" content="index,follow">
+<style>
+:root{color-scheme:dark light}
+body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:760px;margin:0 auto;padding:24px 18px 64px;background:#14161b;color:#e5e7eb}
+h1{font-size:1.8rem;margin:.2em 0 .1em;color:#f59e0b}
+h2{font-size:1.25rem;margin-top:2em;border-bottom:1px solid #334155;padding-bottom:.25em}
+h3{font-size:1.05rem}
+a{color:#38bdf8}
+table{border-collapse:collapse;width:100%;font-size:.95rem}
+td,th{border:1px solid #334155;padding:6px 8px;vertical-align:top;text-align:left}
+code{background:#1f2937;padding:1px 4px;border-radius:4px}
+.tag{font-size:.85rem;color:#94a3b8}
+</style>
+</head>
+<body>
+<h1>Deadline Drive — Privacy Policy</h1>
+<p class="tag">Season 01: Dustfall · Android</p>
+<p><strong>Last updated:</strong> [[EFFECTIVE_DATE — e.g.
+2027-01-15]]<br />
+<strong>Developer:</strong> [[DEVELOPER_NAME — must match the developer
+name on the Google Play listing]]<br />
+<strong>Contact:</strong> [[CONTACT_EMAIL — e.g.
+deadlinedrive.support@…]]</p>
+<p>Deadline Drive ("the game", "we", "us") is a vehicle scavenging and
+extraction racing game for Android. This policy explains what
+information the game handles, why, where it is stored, how long we keep
+it, and how you can delete it.</p>
+<h2 id="1-summary">1. Summary</h2>
+<table>
+<tbody>
+<tr class="odd">
+<td>Account required?</td>
+<td><strong>No.</strong> <em>Quick Race</em> (solo vs. AI) works without
+signing in. Online lobbies, cloud profile and match stats require
+<strong>Sign in with Google</strong>.</td>
+</tr>
+<tr class="even">
+<td>Do we sell your data?</td>
+<td><strong>No.</strong></td>
+</tr>
+<tr class="odd">
+<td>Ads / advertising ID?</td>
+<td><strong>No ads, no advertising ID.</strong></td>
+</tr>
+<tr class="even">
+<td>Location / contacts / camera / microphone / files?</td>
+<td><strong>Not accessed.</strong> The app requests only Internet,
+network-state and vibration permissions.</td>
+</tr>
+<tr class="odd">
+<td>Where is data stored?</td>
+<td>Google Firebase (Authentication + Cloud Firestore), operated by
+Google LLC as our service provider, and locally on your device.</td>
+</tr>
+<tr class="even">
+<td>How to delete</td>
+<td>In the app: <strong>Settings → Account &amp; Data Deletion → Delete
+Account</strong>. Or on the web: see <a
+href="#delete-your-account">Section 8</a>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="2-information-we-collect">2. Information we collect</h2>
+<h3 id="21-when-you-sign-in-with-google-optional">2.1 When you sign in
+with Google (optional)</h3>
+<p>Sign-in uses Android Credential Manager and Firebase Authentication.
+Google shares with us:</p>
+<ul>
+<li><strong>Google account email address</strong> and <strong>display
+name</strong> (and a profile photo URL, which the game does not use or
+display).</li>
+<li>A <strong>Firebase user ID (UID)</strong> — a random identifier that
+represents your account in our database.</li>
+</ul>
+<p>Firebase Authentication also processes your <strong>IP
+address</strong> and device user-agent strings to secure sign-in and
+prevent abuse (see Google's Firebase privacy information).</p>
+<p>We never see or store your Google password.</p>
+<h3 id="22-your-driver-profile-cloud-save-signed-in-players-only">2.2
+Your driver profile (cloud save, signed-in players only)</h3>
+<p>Stored in Cloud Firestore at <code>users/{your UID}</code>:</p>
+<ul>
+<li><strong>Callsign</strong> — your in-game name, 2–24 characters.
+<strong>By default it is pre-filled from your Google display
+name</strong>; you can change it in the lobby. Pick a nickname if you
+don't want your real name shown to other players.</li>
+<li>Preferred vehicle, cosmetic choices (livery, rims, decal), tuning
+preset, unlocked vehicles, scrap credits.</li>
+<li><strong>Match statistics</strong>: matches played, wins, best
+placement, parts installed.</li>
+<li>Created/updated timestamps.</li>
+</ul>
+<h3 id="23-online-match-lobby-data">2.3 Online match (lobby) data</h3>
+<p>When you create or join an online lobby, Firestore stores:</p>
+<ul>
+<li>Lobby: lobby name you type, host UID and host callsign, player list
+(UIDs), match status, storm phase, winner UID/callsign, timestamps.</li>
+<li>Your in-match state, updated several times per second while racing:
+callsign, vehicle type, <strong>in-game</strong> position/heading/speed
+(game-world coordinates — not your real-world location), vehicle health,
+upgrade level, checkpoints, placement.</li>
+</ul>
+<p><strong>Other players can see</strong> your callsign, vehicle and
+in-game state while you share a lobby, and any signed-in player can see
+the host callsign and lobby name of lobbies that are open for
+joining.</p>
+<h3 id="24-stored-only-on-your-device">2.4 Stored only on your
+device</h3>
+<p>Settings (controls, graphics, audio), garage progress for guest play,
+best times, daily-challenge status, onboarding flags and local "ghost"
+replay lines are stored on your device (Android DataStore and the game's
+WebView local storage). They are not sent to us. Android may include app
+settings in your own Google device backup if you have device backup
+enabled.</p>
+<h3 id="25-analytics-and-crash-reporting--planned">2.5 Analytics and
+crash reporting — planned</h3>
+<p>The current version <strong>does not</strong> include analytics or
+crash-reporting SDKs. We plan to add <strong>Google Analytics for
+Firebase</strong> (gameplay events such as race started/finished, garage
+actions, session length, device model/OS) and <strong>Firebase
+Crashlytics</strong> (crash stack traces, device state at crash, an
+installation ID). When we do, we will update this policy before that
+version ships, and these will be used only to fix bugs and improve game
+balance — not for advertising. [[EDIT THIS PARAGRAPH WHEN
+ANALYTICS/CRASHLYTICS SHIP — list the exact events and any opt-out
+toggle.]]</p>
+<h3 id="26-leaderboards--planned">2.6 Leaderboards — planned</h3>
+<p>Match statistics are currently visible only to you. If we add public
+leaderboards, your <strong>callsign and stats</strong> (never your
+email) will be shown to other players, and we will update this policy
+first.</p>
+<h2 id="3-how-we-use-information">3. How we use information</h2>
+<ul>
+<li>Provide sign-in, cloud save and online multiplayer.</li>
+<li>Show your callsign to players in the same lobby.</li>
+<li>Keep stats and progression in sync across devices.</li>
+<li>Security and abuse prevention (Firebase Authentication).</li>
+<li>(When enabled) fix crashes and tune game balance.</li>
+</ul>
+<p>We do <strong>not</strong> use your data for advertising, profiling,
+or selling, and we do not share it with third parties except our service
+provider (Google Firebase) acting on our instructions, or when required
+by law.</p>
+<h2 id="4-service-providers">4. Service providers</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Provider</th>
+<th>Purpose</th>
+<th>Data</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Google Firebase Authentication</td>
+<td>Sign-in</td>
+<td>Email, display name, UID, IP address, user agent</td>
+</tr>
+<tr class="even">
+<td>Google Cloud Firestore</td>
+<td>Cloud save, lobbies, match stats</td>
+<td>Profile, lobby and match data described above</td>
+</tr>
+<tr class="odd">
+<td>Google Credential Manager / Google Identity Services</td>
+<td>Sign in with Google on device</td>
+<td>Google account selection</td>
+</tr>
+<tr class="even">
+<td><em>(planned)</em> Google Analytics for Firebase, Firebase
+Crashlytics</td>
+<td>Analytics, crash reports</td>
+<td>See 2.5</td>
+</tr>
+</tbody>
+</table>
+<p>Google's processing is described at <a
+href="https://firebase.google.com/support/privacy">https://firebase.google.com/support/privacy</a>.</p>
+<h2 id="5-security">5. Security</h2>
+<p>All traffic between the app and Firebase is encrypted in transit
+(TLS). Firestore security rules restrict each player's profile to that
+player; lobby data is readable only by signed-in players who are members
+of the lobby (or, for open lobbies, the lobby name/host callsign). The
+game's 3D engine runs from files bundled in the app and loads no remote
+web content.</p>
+<h2 id="6-data-retention">6. Data retention</h2>
+<ul>
+<li><strong>Profile and stats</strong>: kept until you delete your
+account.</li>
+<li><strong>Lobby and match records</strong>: [[CHOOSE AND CONFIGURE —
+recommended: automatically deleted 30 days after the match's last update
+via a Firestore TTL policy on <code>lobbies.updatedAt</code> and
+<code>players.updatedAt</code>.]]</li>
+<li><strong>Authentication records</strong>: deleted when you delete
+your account.</li>
+<li><strong>Sign-in security logs (Firebase/Google)</strong>: retained
+by Google per its own retention schedule.</li>
+<li><strong>Crash/analytics data (when enabled)</strong>: [[e.g.
+Crashlytics 90 days; Analytics retention set to 2 months]].</li>
+<li><strong>On-device data</strong>: removed when you uninstall the app
+or clear its storage.</li>
+</ul>
+<h2 id="7-children">7. Children</h2>
+<p>Deadline Drive is <strong>not directed at children under 13</strong>
+(or the minimum age of digital consent in your country), and we do not
+knowingly collect personal information from them. The Google Play target
+audience is set to 13+ [[confirm in Play Console]]. If you believe a
+child under 13 has created an account, contact [[CONTACT_EMAIL]] and we
+will delete it.</p>
+<h2 id="8-delete-your-account-and-data-">8. Delete your account and data
+<a id="delete-your-account"></a></h2>
+<p><strong>In the app:</strong> open <strong>Settings → Account &amp;
+Data Deletion → Delete Account</strong> and confirm. This deletes your
+Firebase sign-in account and your cloud profile
+(<code>users/{UID}</code>). If the app asks you to sign in again first,
+sign out, sign back in, and retry (Google requires a recent sign-in for
+account deletion).</p>
+<p><strong>Without the app (web request):</strong> email
+<strong>[[CONTACT_EMAIL]]</strong> from the Google address you used in
+the game, subject <strong>"Deadline Drive – delete my account"</strong>.
+We will confirm and complete the deletion within <strong>[[30]]
+days</strong>.</p>
+<p><strong>What gets deleted:</strong> your sign-in account, email,
+display name, UID record, callsign, profile, progression and match
+statistics, and your entries in lobby/match records [[ensure server-side
+cleanup exists — see play/DATA-SAFETY.md §Gap 1]]. <strong>What may be
+kept:</strong> nothing, except data Google retains for security under
+its own policies, and data we must keep to comply with law.
+<strong>On-device data:</strong> uninstall the app or use Android
+<strong>Settings → Apps → Deadline Drive → Storage → Clear
+storage</strong>.</p>
+<h2 id="9-your-rights">9. Your rights</h2>
+<p>Depending on where you live (e.g. EEA/UK GDPR, California CCPA/CPRA),
+you may have rights to access, correct, export or delete your data, and
+to object to processing. Contact [[CONTACT_EMAIL]]; we respond within 30
+days. Our legal bases (GDPR): performance of a contract (providing the
+game features you request) and legitimate interests (security, bug
+fixing).</p>
+<h2 id="10-changes">10. Changes</h2>
+<p>We will post changes here and update the "Last updated" date.
+Material changes will be announced in the app.</p>
+<h2 id="11-contact">11. Contact</h2>
+<p>[[DEVELOPER_NAME]] — [[CONTACT_EMAIL]] [[optional: postal address /
+country]]</p>
+</body>
+</html>
