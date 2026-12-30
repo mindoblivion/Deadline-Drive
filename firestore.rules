@@ -91,8 +91,36 @@ service cloud.firestore {
              data.alive is bool &&
              data.placement is int && data.placement >= 0 && data.placement <= 25 &&
              (!('checkpointsCrossed' in data) || (data.checkpointsCrossed is int && data.checkpointsCrossed >= 0 && data.checkpointsCrossed <= 4)) &&
+             (!('lastSeen' in data) || (data.lastSeen is timestamp && data.lastSeen <= request.time)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // ---- Lobby presence / host migration helpers ----
+    function playerPath(lobbyId, uid) {
+      return /databases/$(database)/documents/lobbies/$(lobbyId)/players/$(uid);
+    }
+
+    // A player doc is stale when its presence heartbeat (lastSeen, falling back to updatedAt) is
+    // older than 45 s of server time. Clients wait 50 s before claiming (see MultiplayerPolicy.kt).
+    function isStalePlayerDoc(d) {
+      return ('lastSeen' in d && d.lastSeen < request.time - duration.value(45, 's')) ||
+             (!('lastSeen' in d) && d.updatedAt < request.time - duration.value(45, 's'));
+    }
+
+    // The current host is gone: their player doc was deleted or has gone stale.
+    function hostIsGone(lobbyId, hostId) {
+      return !exists(playerPath(lobbyId, hostId)) ||
+             isStalePlayerDoc(get(playerPath(lobbyId, hostId)).data);
+    }
+
+    // memberUids is unchanged, or exactly `uid` was removed from it.
+    function rosterKeepsOrDrops(uid) {
+      return incoming().memberUids == existing().memberUids || (
+        !(uid in incoming().memberUids) &&
+        existing().memberUids.hasAll(incoming().memberUids) &&
+        incoming().memberUids.size() == existing().memberUids.size() - 1
+      );
     }
 
     match /users/{userId} {
@@ -150,69 +178,117 @@ service cloud.firestore {
                        isValidId(lobbyId) &&
                        isValidMatchLobby(incoming()) &&
                        existing().status != 'finished' &&
-                       incoming().hostId == existing().hostId &&
                        incoming().seed == existing().seed &&
                        incoming().maxPlayers == existing().maxPlayers &&
                        incoming().createdAt == existing().createdAt && (
-                         // Action 1: Join waiting lobby
+                         // ---- Actions that keep the host ----
                          (
-                           existing().status == 'waiting' &&
-                           incoming().status == 'waiting' &&
-                           !(request.auth.uid in existing().memberUids) &&
-                           (request.auth.uid in incoming().memberUids) &&
-                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
-                           incoming().memberUids.hasAll(existing().memberUids) &&
-                           incoming().playerCount == existing().playerCount + 1 &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playerCount', 'updatedAt'])
+                           incoming().hostId == existing().hostId && (
+                             // Action 1: Join waiting lobby
+                             (
+                               existing().status == 'waiting' &&
+                               incoming().status == 'waiting' &&
+                               !(request.auth.uid in existing().memberUids) &&
+                               (request.auth.uid in incoming().memberUids) &&
+                               incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                               incoming().memberUids.hasAll(existing().memberUids) &&
+                               incoming().playerCount == existing().playerCount + 1 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playerCount', 'updatedAt'])
+                             ) ||
+                             // Action 2: Leave a waiting or active lobby (non-host)
+                             (
+                               existing().status in ['waiting', 'active'] &&
+                               incoming().status == existing().status &&
+                               request.auth.uid != existing().hostId &&
+                               (request.auth.uid in existing().memberUids) &&
+                               !(request.auth.uid in incoming().memberUids) &&
+                               incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                               existing().memberUids.hasAll(incoming().memberUids) &&
+                               incoming().playerCount == existing().playerCount - 1 &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playerCount', 'updatedAt'])
+                             ) ||
+                             // Action 3: Host starts the match
+                             (
+                               existing().hostId == request.auth.uid &&
+                               existing().status == 'waiting' &&
+                               incoming().status == 'active' &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchStartAt', 'updatedAt'])
+                             ) ||
+                             // Action 4: Host advances storm phase during active match
+                             (
+                               existing().hostId == request.auth.uid &&
+                               existing().status == 'active' &&
+                               incoming().status == 'active' &&
+                               incoming().stormPhase >= existing().stormPhase &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['stormPhase', 'updatedAt'])
+                             ) ||
+                             // Action 5: Member or host finishes active match
+                             (
+                               (request.auth.uid in existing().memberUids || existing().hostId == request.auth.uid) &&
+                               existing().status == 'active' &&
+                               incoming().status == 'finished' &&
+                               ('winnerId' in incoming()) &&
+                               ('winnerCallsign' in incoming()) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerId', 'winnerCallsign', 'updatedAt'])
+                             ) ||
+                             // Action 6: Host presence heartbeat (keeps a waiting lobby listed)
+                             (
+                               existing().hostId == request.auth.uid &&
+                               incoming().status == existing().status &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
+                             )
+                           )
                          ) ||
-                         // Action 2: Leave waiting lobby (non-host)
+                         // ---- Host migration ----
+                         // Action 7: Host hands off to another member and leaves. The new host must be
+                         // an existing member with a player doc in this lobby.
                          (
-                           existing().status == 'waiting' &&
-                           incoming().status == 'waiting' &&
-                           request.auth.uid != existing().hostId &&
-                           (request.auth.uid in existing().memberUids) &&
+                           existing().hostId == request.auth.uid &&
+                           incoming().hostId != request.auth.uid &&
+                           (incoming().hostId in existing().memberUids) &&
+                           exists(playerPath(lobbyId, incoming().hostId)) &&
+                           incoming().status == existing().status &&
                            !(request.auth.uid in incoming().memberUids) &&
-                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
                            existing().memberUids.hasAll(incoming().memberUids) &&
-                           incoming().playerCount == existing().playerCount - 1 &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playerCount', 'updatedAt'])
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           incoming().playerCount == incoming().memberUids.size() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['hostId', 'hostCallsign', 'memberUids', 'playerCount', 'updatedAt'])
                          ) ||
-                         // Action 3: Host starts the match
+                         // Action 8: A member claims host because the host's player doc is gone/stale.
+                         // Only an existing member who is in players/ may claim, only for themselves,
+                         // and the roster may only drop the old host.
                          (
-                           existing().hostId == request.auth.uid &&
-                           existing().status == 'waiting' &&
-                           incoming().status == 'active' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchStartAt', 'updatedAt'])
-                         ) ||
-                         // Action 4: Host advances storm phase during active match
-                         (
-                           existing().hostId == request.auth.uid &&
-                           existing().status == 'active' &&
-                           incoming().status == 'active' &&
-                           incoming().stormPhase >= existing().stormPhase &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['stormPhase', 'updatedAt'])
-                         ) ||
-                         // Action 5: Member or host finishes active match
-                         (
-                           (request.auth.uid in existing().memberUids || existing().hostId == request.auth.uid) &&
-                           existing().status == 'active' &&
-                           incoming().status == 'finished' &&
-                           ('winnerId' in incoming()) &&
-                           ('winnerCallsign' in incoming()) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerId', 'winnerCallsign', 'updatedAt'])
+                           existing().hostId != request.auth.uid &&
+                           incoming().hostId == request.auth.uid &&
+                           (request.auth.uid in existing().memberUids) &&
+                           (request.auth.uid in incoming().memberUids) &&
+                           exists(playerPath(lobbyId, request.auth.uid)) &&
+                           hostIsGone(lobbyId, existing().hostId) &&
+                           incoming().status == existing().status &&
+                           rosterKeepsOrDrops(existing().hostId) &&
+                           incoming().playerCount == incoming().memberUids.size() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['hostId', 'hostCallsign', 'memberUids', 'playerCount', 'updatedAt'])
                          )
                        );
 
       allow delete: if isSignedIn() &&
-                       isValidId(lobbyId) &&
-                       existing().hostId == request.auth.uid &&
-                       existing().status == 'waiting';
+                       isValidId(lobbyId) && (
+                         // Host closes a waiting lobby
+                         (existing().hostId == request.auth.uid && existing().status == 'waiting') ||
+                         // Last member leaving deletes the (abandoned) lobby in any state
+                         (existing().memberUids.size() == 1 && existing().memberUids[0] == request.auth.uid)
+                       );
 
       match /players/{playerId} {
+        // Lobby members may read any player doc in their lobby (needed for host-migration
+        // transactions, which must read the host's doc even if it is missing or its memberUids
+        // copy is out of date).
         allow get: if isSignedIn() &&
                       isValidId(lobbyId) &&
                       isValidId(playerId) &&
-                      (request.auth.uid == playerId || request.auth.uid in existing().memberUids);
+                      (request.auth.uid == playerId ||
+                       request.auth.uid in get(/databases/$(database)/documents/lobbies/$(lobbyId)).data.memberUids ||
+                       (resource != null && request.auth.uid in existing().memberUids));
 
         allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
 
@@ -224,7 +300,7 @@ service cloud.firestore {
                          incoming().lobbyId == lobbyId &&
                          (request.auth.uid in incoming().memberUids) &&
                          incoming().keys().hasAll(['userId', 'lobbyId', 'callsign', 'chassisType', 'memberUids', 'x', 'y', 'z', 'yaw', 'speed', 'health', 'partsLevel', 'alive', 'placement', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'lobbyId', 'callsign', 'chassisType', 'memberUids', 'x', 'y', 'z', 'yaw', 'speed', 'health', 'partsLevel', 'alive', 'placement', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'lobbyId', 'callsign', 'chassisType', 'memberUids', 'x', 'y', 'z', 'yaw', 'speed', 'health', 'partsLevel', 'alive', 'placement', 'lastSeen', 'createdAt', 'updatedAt']) &&
                          isValidLobbyPlayerState(incoming()) &&
                          existsAfter(/databases/$(database)/documents/lobbies/$(lobbyId)) &&
                          (request.auth.uid in getAfter(/databases/$(database)/documents/lobbies/$(lobbyId)).data.memberUids);
@@ -240,7 +316,7 @@ service cloud.firestore {
                          (request.auth.uid in incoming().memberUids) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'callsign', 'chassisType', 'memberUids', 'x', 'y', 'z', 'yaw',
-                           'speed', 'health', 'partsLevel', 'alive', 'placement', 'checkpointsCrossed', 'updatedAt'
+                           'speed', 'health', 'partsLevel', 'alive', 'placement', 'checkpointsCrossed', 'lastSeen', 'updatedAt'
                          ]);
 
         allow delete: if isSignedIn() &&
