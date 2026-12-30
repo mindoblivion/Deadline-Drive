@@ -18,3 +18,11 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
+
+# Node
+node_modules/
+firebase-debug.log
+firestore-debug.log
+# CI-generated signing keys (never commit)
+my-upload-key.jks
+*.jks
