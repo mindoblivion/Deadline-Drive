@@ -1,3 +1,4 @@
+import "./bootTelemetry.js"; // must stay first: forwards JS errors during module evaluation
 import * as THREE from "../vendor/three.module.min.js";
 import { SoundEngine } from "./audio.js";
 import { canAttachToSocket, createPartInstance, PART_CATALOG, PART_SLOTS, UNIVERSAL_SOCKETS } from "./parts.js";
@@ -14,6 +15,25 @@ import {
 import { AiScavengerManager, StormController } from "./storm.js";
 import { DynamicSkyWeather } from "./skyWeather.js";
 import { computeScaledGridConfig, computeTuningModifiers } from "./raceMath.js";
+import { preloadVehicleModels } from "./modelLoader.js";
+import {
+  assistLevelFromSteeringMode,
+  createDrivingInputs,
+  createDrivingState,
+  stepDriving as stepDrivingModel,
+} from "./drivingModel.js";
+import { PerfMonitor } from "./perfMonitor.js";
+import { clampSettingsToQualityLevel } from "./perfMath.js";
+import { FunnelTracker } from "./telemetry.js";
+import {
+  createRemoteTrack,
+  createSendGate,
+  isTrackStale,
+  pushSnapshotSmooth,
+  sampleAt,
+  smoothVisual,
+  stepSendGate,
+} from "./netSync.js";
 
 const DEFAULT_SETTINGS = {
   steeringMode: "normal", // "assisted" | "normal" | "simulation"
@@ -33,6 +53,8 @@ const DEFAULT_SETTINGS = {
   particleQuality: "high",
   targetFps: 60,
   showFpsCounter: false,
+  perfOverlay: false, // dev overlay (also toggled by 5 taps on the storm/status pill)
+  adaptiveQuality: true, // step quality down on sustained < 28 FPS
   masterVolume: 0.85,
   engineVolume: 0.8,
   sfxVolume: 0.9,
@@ -182,9 +204,57 @@ class RustbeltGame {
     this.remotePlayers = new Map(); // uid -> { rig, targetX, targetY, targetZ, targetYaw, x, y, z, yaw, chassisType, alive, callsign }
     this.flyAnims = [];
 
+    // Telemetry: funnel analytics + perf monitor (see telemetry.js / perfMonitor.js)
+    this.funnel = new FunnelTracker();
+    this.perf = null;
+    this._qualityLevel = 0;
+
     this._initScene();
     this._bindControls();
+    this._initPerfMonitor();
     this._startLoop();
+  }
+
+  _initPerfMonitor() {
+    this.perf = new PerfMonitor({
+      getRenderer: () => this.renderer,
+      getVehicleCount: () => this._countActiveVehicles(),
+      getContext: () => ({
+        mode: this.mode,
+        track: this.settings.selectedTrack || "highway_sprint",
+        humans: this.matchConfig.humanCount || 1,
+        elapsed_s: Math.round(this.matchElapsed || 0),
+      }),
+      adaptiveEnabled: () => this.settings.adaptiveQuality !== false && this.mode !== "showroom",
+      onQualityStep: (level) => {
+        this._qualityLevel = level;
+        this.applySettings({});
+      },
+    });
+    this.perf.bindTapToggle(document.getElementById("storm-pill"));
+    if (this.settings.perfOverlay || this.perf.overlayVisible) this.perf.setOverlayVisible(true, false);
+  }
+
+  _countActiveVehicles() {
+    let n = this.activeVehicle ? 1 : 0;
+    if (this.aiManager && Array.isArray(this.aiManager.bots)) {
+      for (const b of this.aiManager.bots) if (b.alive && !b.finished) n++;
+    }
+    if (this.remotePlayers) {
+      for (const rp of this.remotePlayers.values()) if (rp.alive !== false) n++;
+    }
+    return n;
+  }
+
+  _funnelElapsed() {
+    return Math.round(this.matchElapsed || 0);
+  }
+
+  /** Called by Kotlin right before it tears the WebView down (exit dialog / back). */
+  notifyLeaving(trigger = "exit_dialog") {
+    if (this.funnel) this.funnel.abandon(trigger, this._funnelElapsed());
+    if (this.perf && !this.matchEnded) this.perf.sendSummary("leave");
+    return true;
   }
 
   _reportDiagnostics(event, detail = "") {
@@ -265,6 +335,7 @@ class RustbeltGame {
       }
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       this._reportDiagnostics("webgl_context_restored");
+      if (this.perf) this.perf.markDiscontinuity();
     };
     this.canvas.addEventListener("webglcontextlost", this._onContextLost, false);
     this.canvas.addEventListener("webglcontextrestored", this._onContextRestored, false);
@@ -287,6 +358,7 @@ class RustbeltGame {
       this.activeVehicle.rig.detachCenterSpotLight();
     }
     this.remotePlayers.clear();
+    this._netSendGate = null;
     if (this.worldGroup) {
       this.scene.remove(this.worldGroup);
       disposeObjectTree(this.worldGroup);
@@ -469,6 +541,10 @@ class RustbeltGame {
 
     this.mode = "on_foot";
     this.matchEnded = false;
+    if (this.funnel) {
+      this.funnel.beginMatch({ track: this.settings.selectedTrack || "highway_sprint", humanCount: this.matchConfig.humanCount || 1, seed });
+    }
+    if (this.perf) this.perf.beginMatch();
     this.partsInstalledCount = 0;
     this.takedowns = 0;
     this.carriedPartId = null;
@@ -571,6 +647,20 @@ class RustbeltGame {
   applySettings(cfg) {
     if (!cfg || typeof cfg !== "object") return;
     this.settings = { ...this.settings, ...cfg };
+    // Debug setting flips the dev overlay only when the setting itself changes, so a 5-tap
+    // toggle (persisted in localStorage) survives routine settings pushes from Kotlin.
+    if (typeof cfg.perfOverlay === "boolean" && cfg.perfOverlay !== Boolean(this._lastPerfOverlaySetting)) {
+      this._lastPerfOverlaySetting = cfg.perfOverlay;
+      if (this.perf) this.perf.setOverlayVisible(cfg.perfOverlay, false);
+    }
+    // Adaptive quality never touches the user's saved settings (Kotlin DataStore); it only
+    // clamps the effective values used by this session's renderer.
+    if (this._qualityLevel) {
+      const eff = clampSettingsToQualityLevel(this.settings, this._qualityLevel);
+      this.settings.pixelRatioCap = eff.pixelRatioCap;
+      this.settings.particleQuality = eff.particleQuality;
+      this.settings.drawDistanceMode = eff.drawDistanceMode;
+    }
 
     const cappedRatio = Math.min(window.devicePixelRatio || 1, Number(this.settings.pixelRatioCap) || 1.35, 1.5);
     if (this.renderer) {
@@ -847,7 +937,14 @@ class RustbeltGame {
   }
 
   setPaused(paused) {
+    const wasPaused = this.paused;
     this.paused = Boolean(paused);
+    if (this.perf && wasPaused !== this.paused) this.perf.setPaused(this.paused);
+    if (this.sound && this.sound.setContextSuspended) this.sound.setContextSuspended(this.paused);
+    if (this.paused && !wasPaused && !this._disposing && this.mode !== "showroom" && this.funnel) {
+      this.funnel.abandon("app_background", this._funnelElapsed());
+      if (this.perf && !this.matchEnded) this.perf.sendSummary("background");
+    }
     if (this.paused) {
       this.sound.updateEngine(false, 0, 0);
       this.sound.updateSurfaceAudio(false, 0, 0, false);
@@ -914,6 +1011,7 @@ class RustbeltGame {
   }
 
   dispose() {
+    this._disposing = true;
     if (this._rafId) {
       cancelAnimationFrame(this._rafId);
       this._rafId = 0;
@@ -953,6 +1051,7 @@ class RustbeltGame {
 
   updateRemotePlayers(playersList) {
     if (!Array.isArray(playersList)) return;
+    const nowMs = performance.now();
     const seen = new Set();
     playersList.forEach((p) => {
       if (!p || !p.userId || p.userId === this.matchConfig.playerUid) return;
@@ -978,8 +1077,11 @@ class RustbeltGame {
           speed: Number(p.speed) || 0,
           wheelSpin: 0,
           alive: p.alive !== false,
+          // netSync snapshot buffer: interpolation ~120 ms behind + dead reckoning
+          track: createRemoteTrack(),
         };
         this.remotePlayers.set(p.userId, entry);
+        pushSnapshotSmooth(entry.track, p, nowMs, nowMs);
       } else {
         if (p.chassisType && p.chassisType !== entry.chassisType) {
           this.worldGroup.remove(entry.rig.root);
@@ -993,8 +1095,13 @@ class RustbeltGame {
         entry.targetY = Number(p.y) || 0;
         entry.targetZ = Number(p.z) || 0;
         entry.targetYaw = Number(p.yaw) || 0;
-        entry.speed = Number(p.speed) || 0;
+        if (p.callsign) entry.callsign = p.callsign;
+        const wasAlive = entry.alive;
         entry.alive = p.alive !== false;
+        if (!entry.track) entry.track = createRemoteTrack();
+        // A revived/respawned player must not interpolate from where they died.
+        if (entry.alive && !wasAlive) entry.track = createRemoteTrack();
+        pushSnapshotSmooth(entry.track, p, nowMs, nowMs);
         entry.rig.root.visible = entry.alive;
       }
     });
@@ -1126,6 +1233,7 @@ class RustbeltGame {
     bindHoldBtn("btn-gas", "gas");
     bindHoldBtn("btn-brake", "brake");
     bindHoldBtn("btn-nitro", "nitro");
+    if (document.getElementById("btn-handbrake")) bindHoldBtn("btn-handbrake", "handbrake");
 
     // Steering layout toggle: Buttons -> Analog Drag Slider -> Tilt / Gyro -> Buttons
     const layoutBtn = document.getElementById("btn-steer-layout");
@@ -1376,6 +1484,7 @@ class RustbeltGame {
     }
 
     document.getElementById("btn-leave").addEventListener("click", () => {
+      this.notifyLeaving("leave_button");
       if (window.AndroidBridge && window.AndroidBridge.leaveMatch) {
         window.AndroidBridge.leaveMatch();
       }
@@ -1393,6 +1502,7 @@ class RustbeltGame {
       });
     }
     document.getElementById("btn-return-lobby").addEventListener("click", () => {
+      this.notifyLeaving("return_lobby");
       if (window.AndroidBridge && window.AndroidBridge.leaveMatch) {
         window.AndroidBridge.leaveMatch();
       }
@@ -1711,6 +1821,16 @@ class RustbeltGame {
       if (def.socketType === "U-03_Engine") targetVeh.starterChecklist.ignition = true;
       if (def.socketType === "U-01_Wheel") targetVeh.starterChecklist.wheels = true;
       if (def.socketType === "U-05_FuelTank") targetVeh.starterChecklist.fuel = true;
+      const sc = targetVeh.starterChecklist;
+      const slotKey = { "U-02_Battery": "battery", "U-03_Engine": "ignition", "U-01_Wheel": "wheels", "U-05_FuelTank": "fuel" }[def.socketType];
+      if (slotKey && this.funnel) {
+        this.funnel.starterPartInstalled({
+          partId: def.id,
+          slot: slotKey,
+          done: [sc.battery, sc.ignition, sc.wheels, sc.fuel].filter(Boolean).length,
+          elapsedS: this._funnelElapsed(),
+        });
+      }
     }
 
     if (def.fuelRestore) targetVeh.fuel = Math.min(100, targetVeh.fuel + def.fuelRestore);
@@ -1803,6 +1923,7 @@ class RustbeltGame {
     this.mode = "driving";
     this.playerAvatar.visible = false;
     this.cameraYaw = v.yaw;
+    if (this.funnel) this.funnel.firstDriveStarted({ vehicleType: v.type || "starter_truck", elapsedS: this._funnelElapsed() });
     document.getElementById("socket-card")?.classList.add("hidden");
     this.inspectedSocket = null;
     if (this.sound && this.sound.setEngineProfile) {
@@ -2151,6 +2272,7 @@ class RustbeltGame {
         this._step(dt, now * 0.001);
       }
       this.renderer.render(this.scene, this.camera);
+      if (this.perf) this.perf.frame(now);
 
       if (this.settings.showFpsCounter) {
         this._fpsFrames++;
@@ -2451,6 +2573,16 @@ class RustbeltGame {
           av.nitro = Math.min(av.maxNitro, av.nitro + 22);
           this.sound.playPitStopService();
           this._flashAlert(`${cp.label} CLEARED! +22 NITRO`);
+          if (this.funnel) {
+            this.funnel.checkpointReached({
+              index: i,
+              label: cp.label,
+              crossed: this.crossedCheckpoints,
+              total: this.world.checkpoints.length,
+              elapsedS: this._funnelElapsed(),
+              rank: Math.round(this.lastStandings?.rank || 0),
+            });
+          }
           this._updateOnboardingUi();
         }
       }
@@ -2563,20 +2695,21 @@ class RustbeltGame {
       });
     }
 
-    // Update Remote Human Players with velocity dead-reckoning & shortest-angle yaw smoothing
+    // Update Remote Human Players: snapshot interpolation (~120 ms behind), dead-reckoning
+    // extrapolation when updates are late, decaying error correction + snap on large error.
+    const netNowMs = performance.now();
     this.remotePlayers.forEach((rp) => {
       if (!rp.alive) return;
+      const sample = rp.track ? sampleAt(rp.track, netNowMs) : null;
+      if (!sample) return;
+      const vis = smoothVisual(rp.track, sample, dt);
+      rp.x = vis.x;
+      rp.y = vis.y;
+      rp.z = vis.z;
+      rp.yaw = vis.yaw;
+      rp.speed = sample.speed;
+      rp.stale = isTrackStale(rp.track, netNowMs);
       const spd = rp.speed || 0;
-      rp.targetX += Math.sin(rp.targetYaw) * spd * dt;
-      rp.targetZ += Math.cos(rp.targetYaw) * spd * dt;
-      const alpha = Math.min(1, dt * 10);
-      rp.x = THREE.MathUtils.lerp(rp.x, rp.targetX, alpha);
-      rp.y = THREE.MathUtils.lerp(rp.y, rp.targetY, alpha);
-      rp.z = THREE.MathUtils.lerp(rp.z, rp.targetZ, alpha);
-      let dYaw = rp.targetYaw - rp.yaw;
-      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-      rp.yaw += dYaw * alpha;
       rp.rig.root.position.set(rp.x, rp.y, rp.z);
       rp.rig.root.rotation.y = rp.yaw;
       if (rp.rig.wheelMeshes && rp.rig.spec) {
@@ -3007,25 +3140,19 @@ class RustbeltGame {
     const onRoad = isOnRoad(v.x, v.z);
     const weatherGrip = this.skyWeather ? this.skyWeather.getRoadGripMultiplier() : 1.0;
     const baseOffroad = THREE.MathUtils.clamp(spec.offroadRetention + mods.offroadGrip + tune.offroadBonus, 0.45, 1.0);
-    const surfaceGrip = onRoad
-      ? 1.05 * weatherGrip
-      : baseOffroad * (0.94 + weatherGrip * 0.06);
 
     const wheelState = v.rig.getMissingWheelTilt
       ? v.rig.getMissingWheelTilt()
       : { missingCount: 0, pitchOffset: 0, rollOffset: 0, steerPull: 0, speedMult: 1 };
 
-    const maxSpeed =
-      (spec.baseMaxSpeed + mods.maxSpeedBonus + tune.maxSpeedDelta + (usingNitro ? 10.5 : 0) + (draftingNow ? 5.2 : 0)) *
-      (onRoad ? 1.0 : Math.min(1.0, baseOffroad + 0.06)) *
-      wheelState.speedMult;
-    const baseAccel =
-      spec.baseAccel *
-      tune.accelMult *
-      (1 + mods.accelBonus) *
-      (usingNitro ? 1.48 : 1.0) *
-      (draftingNow ? 1.18 : 1.0) *
-      (wheelState.missingCount > 0 ? 0.78 : 1.0);
+    // Sim-cade driving model (src/drivingModel.js): tyres, weight transfer, gearbox, assists.
+    // Upgrades/tuning/nitro/draft/damage feed it as power, drag and grip multipliers.
+    const topSpeedRatio =
+      Math.max(0.3, (spec.baseMaxSpeed + mods.maxSpeedBonus + tune.maxSpeedDelta) / spec.baseMaxSpeed) *
+      Math.max(0.3, wheelState.speedMult);
+    const powerMult =
+      tune.accelMult * (1 + mods.accelBonus) * (usingNitro ? 1.55 : 1.0) * (wheelState.missingCount > 0 ? 0.78 : 1.0);
+    const dragMult = (1 / (topSpeedRatio * topSpeedRatio * topSpeedRatio)) * (draftingNow ? 0.72 : 1.0);
 
     // Local body basis vectors (forward = (sin yaw, cos yaw), right = (cos yaw, -sin yaw))
     const fwdX = Math.sin(v.yaw);
@@ -3036,26 +3163,50 @@ class RustbeltGame {
     let vFwd = v.vx * fwdX + v.vz * fwdZ;
     let vLat = v.vx * rightX + v.vz * rightZ;
 
-    // 6-Speed Automatic Transmission & realistic RPM curve
-    let gear = 1;
-    let rpmNorm = 0.16;
-    if (vFwd < -0.6 && throttle <= 0) {
-      gear = "R";
-      rpmNorm = THREE.MathUtils.clamp(0.2 + Math.abs(vFwd) / 14, 0.2, 0.92);
-    } else {
-      const ratios = [0, 0.17, 0.32, 0.49, 0.67, 0.84, 1.02];
-      const spdNorm = THREE.MathUtils.clamp(Math.abs(vFwd) / Math.max(18, maxSpeed), 0, 1.05);
-      for (let g = 1; g <= 6; g++) {
-        if (spdNorm <= ratios[g] || g === 6) {
-          gear = g;
-          const prevR = ratios[g - 1];
-          const span = Math.max(0.12, ratios[g] - prevR);
-          rpmNorm = THREE.MathUtils.clamp(0.28 + ((spdNorm - prevR) / span) * 0.68, 0.18, 0.99);
-          break;
-        }
-      }
+    const dm = v.dm || (v.dm = createDrivingState(spec));
+    const dmIn = this._dmInputs || (this._dmInputs = createDrivingInputs());
+    dm.vFwd = vFwd; // re-synced every frame: collisions/respawns write v.vx/v.vz directly
+    dm.vLat = vLat;
+    dm.yawRate = v.yawRate;
+    dm.yaw = v.yaw;
+    dmIn.steer = rawSteer;
+    dmIn.gas = this.driveInput.gas ? 1 : 0;
+    dmIn.brake = this.driveInput.brake ? 1 : 0;
+    dmIn.handbrake = !!this.driveInput.handbrake;
+    dmIn.assistLevel = assistLevelFromSteeringMode(steerMode);
+    dmIn.abs = absOn;
+    dmIn.tcs = tcsOn;
+    dmIn.stm = stmOn;
+    dmIn.assistBlend = assistBlend;
+    dmIn.steerSens = steerSens;
+    dmIn.surface = onRoad ? "asphalt" : "dirt";
+    dmIn.offroadRetention = baseOffroad;
+    dmIn.gripMult = (onRoad ? weatherGrip : 0.94 + weatherGrip * 0.06) * (1 + mods.handlingBonus * 0.5);
+    dmIn.powerMult = powerMult;
+    dmIn.dragMult = dragMult;
+    dmIn.steerPull = wheelState.steerPull;
+    dmIn.engineOn = v.fuel > 0;
+    dmIn.airborne = this.airTime > 0.05;
+    stepDrivingModel(dm, dmIn, spec, dt);
+
+    vFwd = dm.vFwd;
+    vLat = dm.vLat;
+    v.yawRate = dm.yawRate;
+    v.yaw = dm.yaw;
+    v.steerAngle = dm.steerAngle;
+    v.absActive = dm.absActive;
+    v.tcsActive = dm.tcsActive;
+    v.stmActive = dm.stmActive;
+    v.drifting = dm.drifting;
+    v.bodyRoll = dm.roll; // exported for mesh/camera hooks
+    v.bodyPitch = dm.pitch;
+    if (v.fuel > 0 && throttle > 0) {
+      v.fuel = Math.max(0, v.fuel - (0.34 + (usingNitro ? 0.24 : 0)) * dt);
     }
-    const upshifted = typeof gear === "number" && typeof this.lastGear === "number" && gear > this.lastGear && throttle > 0;
+
+    const gear = dm.gear === -1 ? "R" : dm.gear;
+    const rpmNorm = dm.rpmNorm;
+    const upshifted = dm.shiftEvent === 1 && throttle > 0;
     if (upshifted) {
       this.shiftFlashTimer = 0.14;
     }
@@ -3072,102 +3223,7 @@ class RustbeltGame {
     this._wasBoosting = usingNitro || (throttle > 0 && rpmNorm > 0.78 && mods.engineTier >= 1);
     this.lastGear = gear;
     v.gear = gear;
-    v.rpm = Math.round(850 + rpmNorm * 6250);
-
-    // Longitudinal drive/brake forces + Forza TCS & ABS
-    v.absActive = false;
-    v.tcsActive = false;
-    v.stmActive = false;
-
-    const slipAngle = Math.atan2(vLat, Math.max(3.5, Math.abs(vFwd)));
-    const slipRatio = Math.abs(vLat) / Math.max(4.0, Math.abs(vFwd));
-    let longForce = 0;
-
-    if (v.fuel <= 0) {
-      longForce = -vFwd * 1.4;
-    } else if (throttle > 0) {
-      const gearTorqueCurve = 1.18 - rpmNorm * 0.22;
-      let driveForce = baseAccel * gearTorqueCurve * Math.min(1.08, surfaceGrip);
-      // RWD / high-power wheelspin when cornering on loose dirt/wet pavement
-      const driveSlipPenalty = spec.driveType === "RWD" ? 1.45 : spec.driveType === "4WD" ? 0.85 : 0.72;
-      const wheelspinRisk = (Math.abs(slipAngle) > 0.16 || !onRoad || weatherGrip < 0.9) && Math.abs(vFwd) > 4;
-      if (wheelspinRisk && tcsOn) {
-        driveForce *= 0.82;
-        v.tcsActive = true;
-      } else if (wheelspinRisk && !tcsOn) {
-        // Without TCS, rear kicks out slightly with wheelspin dust
-        v.yawRate += rawSteer * 0.42 * driveSlipPenalty * dt;
-      }
-      longForce = driveForce;
-      v.fuel = Math.max(0, v.fuel - (0.34 + (usingNitro ? 0.24 : 0)) * dt);
-    } else if (throttle < 0) {
-      if (vFwd > 1.2) {
-        // Braking forward motion: ABS modulates peak braking without locking front wheels
-        if (absOn) {
-          longForce = -baseAccel * 1.95 * Math.min(1.06, surfaceGrip);
-          if (Math.abs(rawSteer) > 0.1 && vFwd > 10) v.absActive = true;
-        } else {
-          // Locked brakes lose slight peak grip and induce understeer
-          longForce = -baseAccel * 1.62 * Math.min(0.95, surfaceGrip);
-        }
-      } else {
-        longForce = -baseAccel * 0.78;
-      }
-    } else {
-      // Rolling resistance & engine braking
-      longForce = -vFwd * (onRoad ? 0.34 : 0.88);
-    }
-
-    // Dynamic aerodynamic drag + top-speed cap
-    const aeroDrag = (vFwd * Math.abs(vFwd)) * (baseAccel / (maxSpeed * maxSpeed));
-    vFwd += (longForce - aeroDrag) * dt;
-    if (throttle <= 0 && vFwd < -14) vFwd = -14;
-
-    // Weight transfer (positive on braking loads front axle; positive throttle squats rear)
-    const loadShift = THREE.MathUtils.clamp(-throttle * 0.18, -0.22, 0.24);
-
-    // Forza Steering Mode: Assisted / Normal / Simulation countersteer + speed sensitivity
-    const speedRatio = THREE.MathUtils.clamp(Math.abs(vFwd) / 36, 0, 1);
-    const maxSteerAngle = THREE.MathUtils.lerp(0.54, 0.26, speedRatio * (0.55 + assistBlend * 0.35));
-    let desiredSteer = rawSteer * maxSteerAngle * steerSens;
-
-    if (steerMode === "assisted") {
-      desiredSteer -= THREE.MathUtils.clamp(slipAngle * (0.65 + assistBlend * 0.3), -0.35, 0.35);
-      // Slight gentle braking aid into hard slides if over-speeding off-track
-      if (Math.abs(slipAngle) > 0.45 && Math.abs(vFwd) > 22) {
-        vFwd *= 1 - 0.35 * dt;
-      }
-    } else if (steerMode === "normal") {
-      desiredSteer -= THREE.MathUtils.clamp(slipAngle * (0.38 + assistBlend * 0.22), -0.25, 0.25);
-    }
-    // In "simulation" mode, zero hidden countersteer — pure driver reaction!
-
-    const steerRate = steerMode === "simulation" ? 13.5 : 9.5 + assistBlend * 4.5;
-    const pulledSteer = desiredSteer + wheelState.steerPull * THREE.MathUtils.clamp(Math.abs(vFwd) / 14, 0, 1);
-    v.steerAngle = THREE.MathUtils.lerp(v.steerAngle, THREE.MathUtils.clamp(pulledSteer, -0.58, 0.58), Math.min(1, dt * steerRate));
-
-    // Yaw rate & lateral cornering physics
-    const lockPenalty = !absOn && throttle < 0 && vFwd > 6 ? 0.38 : 1.0;
-    const frontGrip = (1.0 + loadShift * 0.55) * surfaceGrip * lockPenalty * (1 + mods.handlingBonus * 0.7);
-    const targetYawRate =
-      Math.abs(vFwd) > 0.4
-        ? (v.steerAngle / 0.44) * spec.turnRate * frontGrip * THREE.MathUtils.clamp(Math.abs(vFwd) / 7.5, 0.25, 1.0) * (vFwd >= -0.1 ? 1 : -1)
-        : 0;
-
-    // STM (Forza Stability Management) damps excessive oversteer / tank-slappers
-    const lateralGripRate = (onRoad ? 6.4 : 4.2 + mods.offroadGrip * 3.0) * surfaceGrip * (1 + mods.handlingBonus * 0.4);
-    let stmYawDamp = 0;
-    if (stmOn && (Math.abs(slipAngle) > 0.22 || slipRatio > 0.24) && Math.abs(vFwd) > 6) {
-      stmYawDamp = -vLat * 0.16;
-      v.stmActive = true;
-      vLat *= Math.max(0, 1 - dt * (lateralGripRate + 3.4));
-    } else {
-      vLat *= Math.max(0, 1 - dt * lateralGripRate);
-    }
-
-    const yawInertia = steerMode === "simulation" ? 7.5 : 10.5;
-    v.yawRate = THREE.MathUtils.lerp(v.yawRate, targetYawRate + stmYawDamp, Math.min(1, dt * yawInertia));
-    v.yaw += v.yawRate * dt;
+    v.rpm = Math.round(dm.rpm);
 
     // Reconstruct world-space velocity from updated heading & damped lateral velocity
     const newFwdX = Math.sin(v.yaw);
@@ -3240,9 +3296,8 @@ class RustbeltGame {
     v.rig.root.rotation.y = v.yaw;
 
     // Suspension squat/dive + lateral G-force body roll + missing wheel tilt
-    const accelSquat = THREE.MathUtils.clamp(longForce / 28, -1, 1) * -0.042;
-    const latG = THREE.MathUtils.clamp((v.yawRate * vFwd) / 26, -1.2, 1.2);
-    const bodyRoll = ((latG * 0.075) / (1 + mods.handlingBonus * 0.6)) * tune.rollMult;
+    const accelSquat = dm.pitch / (1 + mods.handlingBonus * 0.4);
+    const bodyRoll = (dm.roll / (1 + mods.handlingBonus * 0.6)) * tune.rollMult;
     v.rig.chassisGroup.rotation.x = THREE.MathUtils.lerp(
       v.rig.chassisGroup.rotation.x,
       terrainPitch + accelSquat + wheelState.pitchOffset,
@@ -3262,7 +3317,8 @@ class RustbeltGame {
     });
 
     // Frame-rate independent tire dust, skid marks, damage smoke & exhaust flames
-    const heavySlip = Math.abs(vLat) > 3.6 || (!absOn && throttle < 0 && vFwd > 8);
+    const heavySlip =
+      Math.abs(vLat) > 3.6 || dm.frontSlide > 0.5 || dm.rearSlide > 0.5 || dm.wheelspin > 0.4 || (!absOn && throttle < 0 && vFwd > 8);
     if ((!onRoad && Math.abs(vFwd) > 5) || usingNitro || heavySlip) {
       this._dustAccum += dt;
       const emitInterval = usingNitro ? 0.032 : 0.055;
@@ -3358,7 +3414,7 @@ class RustbeltGame {
     this.sound.updateEngine(v.fuel > 0, Math.min(1, Math.abs(vFwd) / 45), throttle, mods.engineTier, usingNitro, rpmNorm);
     this.sound.updateSurfaceAudio(
       v.fuel > 0 && Math.abs(vFwd) > 1.5,
-      Math.min(1, Math.abs(vLat) / 9.5),
+      Math.min(1, Math.max(Math.abs(vLat) / 9.5, dm.wheelspin, dm.rearSlide * 0.8, dm.frontSlide * 0.6)),
       onRoad ? 0 : Math.min(1, Math.abs(vFwd) / 28),
       !absOn && throttle < 0 && vFwd > 8
     );
@@ -3369,7 +3425,7 @@ class RustbeltGame {
     const targetFov =
       62 +
       fovOffset +
-      THREE.MathUtils.clamp((Math.abs(vFwd) - 10) / 36, 0, 1) * 7.5 +
+      THREE.MathUtils.clamp((Math.abs(vFwd) - 8) / 38, 0, 1) * 10 +
       (usingNitro ? 4.2 : 0) +
       (this.isDrafting ? 2.2 : 0);
     if (Math.abs(this.camera.fov - targetFov) > 0.08) {
@@ -3378,12 +3434,20 @@ class RustbeltGame {
     }
 
     if (!this.lookDragActive && this.settings.autoRecenterCamera && !this.lookBackActive) {
-      let diff = v.yaw - this.cameraYaw;
+      // Chase cam lags the car and swings toward the direction of travel while drifting
+      let diff = v.yaw + THREE.MathUtils.clamp(dm.bodySlip, -0.9, 0.9) * 0.45 - this.cameraYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.cameraYaw += diff * Math.min(1, dt * 4.5);
+      this.cameraYaw += diff * Math.min(1, dt * (3.6 + Math.min(2.4, Math.abs(vFwd) * 0.05)));
     }
     const chaseDist = 8.4 + Math.min(2.4, Math.abs(vFwd) * 0.048);
+    // Look into the turn + subtle high-speed / off-road shake
+    const lookSideTarget = THREE.MathUtils.clamp(v.yawRate * 1.6, -2.2, 2.2);
+    this._camLookSide = THREE.MathUtils.lerp(this._camLookSide || 0, lookSideTarget, Math.min(1, dt * 3));
+    const speedShake =
+      THREE.MathUtils.clamp((Math.abs(vFwd) - 28) / 25, 0, 1) * 0.05 +
+      (!onRoad && this.airTime <= 0.05 ? THREE.MathUtils.clamp(Math.abs(vFwd) / 30, 0, 1) * 0.07 : 0);
+    if (speedShake > this.cameraShake) this.cameraShake = speedShake;
     const shakeAmp = this.cameraShake * 0.42;
     const shakeX = shakeAmp > 0.005 ? (Math.random() - 0.5) * shakeAmp : 0;
     const shakeY = shakeAmp > 0.005 ? (Math.random() - 0.5) * shakeAmp * 0.7 : 0;
@@ -3396,8 +3460,14 @@ class RustbeltGame {
       const camX = v.x - Math.sin(this.cameraYaw) * chaseDist + shakeX;
       const camZ = v.z - Math.cos(this.cameraYaw) * chaseDist;
       const camY = v.y + 3.05 + this.cameraPitch * 3.8 + shakeY;
-      this.camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 9));
-      this.camera.lookAt(v.x + newFwdX * 3.2, v.y + 1.35 + shakeY * 0.5, v.z + newFwdZ * 3.2);
+      const camTarget = this._chaseCamTarget || (this._chaseCamTarget = new THREE.Vector3());
+      this.camera.position.lerp(camTarget.set(camX, camY, camZ), Math.min(1, dt * 9));
+      const side = this._camLookSide;
+      this.camera.lookAt(
+        v.x + newFwdX * 3.2 + newRightX * side,
+        v.y + 1.35 + shakeY * 0.5,
+        v.z + newFwdZ * 3.2 + newRightZ * side
+      );
     }
   }
 
@@ -3530,27 +3600,55 @@ class RustbeltGame {
   }
 
   _syncCloudState(dt) {
-    this.syncAccumulator += dt;
-    if (this.syncAccumulator < 0.22) return;
-    this.syncAccumulator = 0;
-
+    // Adaptive send policy (netSync.js): 0.15 s when fast & near a rival human, up to 1.0 s
+    // when idle / in the garage / nobody near; skips sends while receivers' dead reckoning is
+    // still accurate, with 1 s (moving) / 3 s (idle) keepalives. Payload is quantized.
     if (!window.AndroidBridge || !window.AndroidBridge.sendPlayerState) return;
     const v = this.activeVehicle || this.playerOwnedVehicle;
-    const payload = {
-      x: Number((this.mode === "driving" ? v.x : this.playerPos.x).toFixed(2)),
-      y: Number((this.mode === "driving" ? v.y : this.playerPos.y).toFixed(2)),
-      z: Number((this.mode === "driving" ? v.z : this.playerPos.z).toFixed(2)),
-      yaw: Number((this.mode === "driving" ? v.yaw : this.playerYaw).toFixed(3)),
-      speed: Number((this.mode === "driving" ? v.speed : 0).toFixed(2)),
-      health: Math.max(0, Math.min(100, Math.round((v.hp / v.maxHp) * 100))),
-      chassisType: v.type,
-      partsLevel: this.partsInstalledCount,
-      stormPhase: this.storm.phaseIndex,
-      checkpointsCrossed: Math.min(4, Math.max(0, this.crossedCheckpoints || 0)),
-      placement: Math.max(0, Math.min(25, Math.round(this.lastStandings?.rank || 0))),
-      alive: !this.matchEnded,
-    };
-    window.AndroidBridge.sendPlayerState(JSON.stringify(payload));
+    if (!v) return;
+    const driving = this.mode === "driving";
+    const px = driving ? v.x : this.playerPos.x;
+    const pz = driving ? v.z : this.playerPos.z;
+    const speed = driving ? v.speed : 0;
+
+    let nearestRivalDist = Infinity;
+    this.remotePlayers.forEach((rp) => {
+      if (!rp.alive || rp.stale) return;
+      const d = Math.hypot(rp.x - px, rp.z - pz);
+      if (d < nearestRivalDist) nearestRivalDist = d;
+    });
+    const rank = Math.round(this.lastStandings?.rank || 0);
+    const inGarage =
+      Math.abs(speed) < 1 && Math.hypot(px - STARTER_GARAGE_POS.x, pz - STARTER_GARAGE_POS.z) < 25;
+
+    if (!this._netSendGate) this._netSendGate = createSendGate();
+    const payload = stepSendGate(
+      this._netSendGate,
+      dt,
+      {
+        x: px,
+        y: driving ? v.y : this.playerPos.y,
+        z: pz,
+        yaw: driving ? v.yaw : this.playerYaw,
+        speed,
+        health: Math.max(0, Math.min(100, Math.round((v.hp / v.maxHp) * 100))),
+        chassisType: v.type,
+        partsLevel: this.partsInstalledCount,
+        stormPhase: this.storm.phaseIndex,
+        checkpointsCrossed: Math.min(4, Math.max(0, this.crossedCheckpoints || 0)),
+        placement: Math.max(0, Math.min(25, rank)),
+        alive: !this.matchEnded,
+      },
+      {
+        speed,
+        nearestRivalDist,
+        mode: this.mode,
+        inGarage,
+        matchEnded: this.matchEnded,
+        closeRace: rank > 0 && rank <= 3 && nearestRivalDist < 250,
+      }
+    );
+    if (payload) window.AndroidBridge.sendPlayerState(JSON.stringify(payload));
   }
 
   _finishMatch(victory, placement, reason = "extracted") {
@@ -3561,6 +3659,20 @@ class RustbeltGame {
     this.sound.updateWeatherAudio(0, false);
     if (this.sound.updateChopperAudio) this.sound.updateChopperAudio(false, 9999);
     this._reportDiagnostics("match_summary", reason);
+    if (this.funnel) {
+      this.funnel.matchFinished({
+        victory,
+        placement,
+        reason,
+        elapsed_s: Math.round(this.matchElapsed),
+        checkpoints: this.crossedCheckpoints,
+        parts_installed: this.partsInstalledCount,
+        takedowns: this.takedowns,
+        top_speed_mph: Math.round(this.topSpeedMps * 2.237),
+        pit_stops: this.pitStopsUsed,
+      });
+    }
+    if (this.perf) this.perf.sendSummary("match_end");
 
     const mm = String(Math.floor(this.matchElapsed / 60)).padStart(2, "0");
     const ss = String(Math.floor(this.matchElapsed % 60)).padStart(2, "0");
@@ -3618,6 +3730,9 @@ class RustbeltGame {
   }
 }
 
+// Art pipeline: preload GLB vehicle models before the first rigs are built (procedural fallback on
+// failure; anything slower than the timeout is picked up by vehicles created later).
+await preloadVehicleModels({ timeoutMs: 3500 });
 const engine = new RustbeltGame();
 window.RustbeltEngine = engine;
 setTimeout(() => {

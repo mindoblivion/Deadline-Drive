@@ -1,6 +1,8 @@
 import * as THREE from "../vendor/three.module.min.js";
 import { canAttachToSocket, createPartInstance } from "./parts.js";
 import { createVehicleAtlasTexture } from "./textures.js";
+import { createPaintMaterial, createRimMaterial, getVehicleTemplate } from "./modelLoader.js";
+import { registerVehicleVfx } from "./vfx.js";
 
 /**
  * 8 Vehicles sharing ONE identical modular rig hierarchy:
@@ -42,6 +44,39 @@ export const VEHICLE_SPECS = {
     offroadRetention: 0.78,
     turnRate: 2.05,
     mass: 1950,
+    // Driving model (drivingModel.js) — see docs/DRIVING-MODEL.md
+    drive: {
+      layout: "AWD",
+      frontTorqueSplit: 0.4,
+      weightFront: 0.57,
+      cgHeight: 0.74,
+      tireGrip: 0.95,
+      peakSlipDeg: 9.5,
+      rearGripBias: 1.08,
+      loadSensitivity: 0.14,
+      rollStiffnessFront: 0.62,
+      downforceClA: 0.0,
+      aeroBalanceFront: 0.5,
+      brakeG: 0.95,
+      brakeBiasFront: 0.66,
+      maxSteerDeg: 33,
+      steerRackRate: 2.8,
+      yawInertiaScale: 1.08,
+      gears: [3.83, 2.22, 1.4, 1.0, 0.81],
+      reverseRatio: 3.68,
+      redlineRpm: 5200,
+      idleRpm: 750,
+      peakTorqueNm: 340,
+      peakTorqueRpm: 2800,
+      torqueFalloff: 0.3,
+      launchRpm: 2200,
+      upshiftRpm: 4900,
+      shiftTime: 0.4,
+      engineBrake: 0.3,
+      rollGain: 0.1,
+      pitchGain: 0.06,
+      suspensionLag: 0.16,
+    },
     maxHp: 115,
     engineeringNote:
       "Boxed C-channel ladder frame with independent front wishbones, rigid rear axle, and 0° to -90° drop tailgate.",
@@ -67,6 +102,39 @@ export const VEHICLE_SPECS = {
     offroadRetention: 0.91,
     turnRate: 2.2,
     mass: 2420,
+    // Driving model (drivingModel.js) — see docs/DRIVING-MODEL.md
+    drive: {
+      layout: "AWD",
+      frontTorqueSplit: 0.42,
+      weightFront: 0.57,
+      cgHeight: 0.78,
+      tireGrip: 1.0,
+      peakSlipDeg: 9.0,
+      rearGripBias: 1.07,
+      loadSensitivity: 0.13,
+      rollStiffnessFront: 0.6,
+      downforceClA: 0.02,
+      aeroBalanceFront: 0.5,
+      brakeG: 1.0,
+      brakeBiasFront: 0.64,
+      maxSteerDeg: 33,
+      steerRackRate: 3.0,
+      yawInertiaScale: 1.05,
+      gears: [4.7, 2.99, 2.15, 1.8, 1.52, 1.28, 1.0, 0.85, 0.69, 0.64],
+      reverseRatio: 4.87,
+      redlineRpm: 6000,
+      idleRpm: 750,
+      peakTorqueNm: 540,
+      peakTorqueRpm: 3500,
+      torqueFalloff: 0.28,
+      launchRpm: 2800,
+      upshiftRpm: 5700,
+      shiftTime: 0.2,
+      engineBrake: 0.26,
+      rollGain: 0.09,
+      pitchGain: 0.055,
+      suspensionLag: 0.15,
+    },
     maxHp: 145,
     engineeringNote:
       "Reinforced front shock towers, forged aluminum double A-arms, Watts-link coil rear, and hinged desert tailgate.",
@@ -92,6 +160,39 @@ export const VEHICLE_SPECS = {
     offroadRetention: 0.97,
     turnRate: 2.1,
     mass: 2580,
+    // Driving model (drivingModel.js) — see docs/DRIVING-MODEL.md
+    drive: {
+      layout: "AWD",
+      frontTorqueSplit: 0.45,
+      weightFront: 0.55,
+      cgHeight: 0.84,
+      tireGrip: 0.98,
+      peakSlipDeg: 10.0,
+      rearGripBias: 1.08,
+      loadSensitivity: 0.14,
+      rollStiffnessFront: 0.62,
+      downforceClA: 0.0,
+      aeroBalanceFront: 0.5,
+      brakeG: 0.98,
+      brakeBiasFront: 0.65,
+      maxSteerDeg: 34,
+      steerRackRate: 2.9,
+      yawInertiaScale: 1.05,
+      gears: [4.7, 2.99, 2.15, 1.8, 1.52, 1.28, 1.0, 0.85, 0.69, 0.64],
+      reverseRatio: 4.87,
+      redlineRpm: 6000,
+      idleRpm: 750,
+      peakTorqueNm: 570,
+      peakTorqueRpm: 3500,
+      torqueFalloff: 0.28,
+      launchRpm: 2800,
+      upshiftRpm: 5700,
+      shiftTime: 0.22,
+      engineBrake: 0.27,
+      rollGain: 0.095,
+      pitchGain: 0.058,
+      suspensionLag: 0.16,
+    },
     maxHp: 165,
     engineeringNote:
       "Seven-crossmember Ultra4 ladder frame, widened track, rear swing-lift hatch (0° to 80°), and 37-inch mud rubber.",
@@ -117,6 +218,39 @@ export const VEHICLE_SPECS = {
     offroadRetention: 0.89,
     turnRate: 2.65,
     mass: 1380,
+    // Driving model (drivingModel.js) — see docs/DRIVING-MODEL.md
+    drive: {
+      layout: "AWD",
+      frontTorqueSplit: 0.5,
+      weightFront: 0.6,
+      cgHeight: 0.52,
+      tireGrip: 1.1,
+      peakSlipDeg: 8.0,
+      rearGripBias: 1.05,
+      loadSensitivity: 0.11,
+      rollStiffnessFront: 0.56,
+      downforceClA: 0.35,
+      aeroBalanceFront: 0.42,
+      brakeG: 1.15,
+      brakeBiasFront: 0.62,
+      maxSteerDeg: 32,
+      steerRackRate: 3.6,
+      yawInertiaScale: 0.95,
+      gears: [3.454, 1.947, 1.296, 0.972, 0.78, 0.666],
+      reverseRatio: 3.33,
+      redlineRpm: 7000,
+      idleRpm: 850,
+      peakTorqueNm: 300,
+      peakTorqueRpm: 4000,
+      torqueFalloff: 0.22,
+      launchRpm: 4500,
+      upshiftRpm: 6800,
+      shiftTime: 0.16,
+      engineBrake: 0.3,
+      rollGain: 0.055,
+      pitchGain: 0.04,
+      suspensionLag: 0.11,
+    },
     maxHp: 120,
     engineeringNote:
       "Seam-welded unibody tied into a multi-point FIA roll cage, symmetrical AWD, and lightweight rally trunk lid.",
@@ -142,6 +276,38 @@ export const VEHICLE_SPECS = {
     offroadRetention: 0.68,
     turnRate: 1.9,
     mass: 2020,
+    // Driving model (drivingModel.js) — see docs/DRIVING-MODEL.md
+    drive: {
+      layout: "RWD",
+      weightFront: 0.56,
+      cgHeight: 0.5,
+      tireGrip: 1.12,
+      peakSlipDeg: 7.0,
+      rearGripBias: 1.05,
+      loadSensitivity: 0.11,
+      rollStiffnessFront: 0.62,
+      downforceClA: 0.25,
+      aeroBalanceFront: 0.4,
+      brakeG: 1.15,
+      brakeBiasFront: 0.64,
+      maxSteerDeg: 31,
+      steerRackRate: 3.4,
+      yawInertiaScale: 1.0,
+      gears: [4.71, 3.14, 2.1, 1.67, 1.29, 1.0, 0.84, 0.67],
+      reverseRatio: 3.3,
+      redlineRpm: 6400,
+      idleRpm: 700,
+      peakTorqueNm: 880,
+      peakTorqueRpm: 4200,
+      torqueFalloff: 0.22,
+      launchRpm: 3400,
+      upshiftRpm: 6200,
+      shiftTime: 0.15,
+      engineBrake: 0.24,
+      rollGain: 0.05,
+      pitchGain: 0.045,
+      suspensionLag: 0.12,
+    },
     maxHp: 140,
     engineeringNote:
       "Supercharged V8 over isolated SLA front cradle and 5-link rear. Built for raw FM-170 highway top speed.",
@@ -167,6 +333,39 @@ export const VEHICLE_SPECS = {
     offroadRetention: 0.87,
     turnRate: 2.5,
     mass: 1610,
+    // Driving model (drivingModel.js) — see docs/DRIVING-MODEL.md
+    drive: {
+      layout: "AWD",
+      frontTorqueSplit: 0.32,
+      weightFront: 0.39,
+      cgHeight: 0.5,
+      tireGrip: 1.1,
+      peakSlipDeg: 8.5,
+      rearGripBias: 1.04,
+      loadSensitivity: 0.11,
+      rollStiffnessFront: 0.55,
+      downforceClA: 0.3,
+      aeroBalanceFront: 0.4,
+      brakeG: 1.2,
+      brakeBiasFront: 0.6,
+      maxSteerDeg: 32,
+      steerRackRate: 3.8,
+      yawInertiaScale: 0.95,
+      gears: [4.89, 3.17, 2.15, 1.56, 1.18, 0.94, 0.76, 0.61],
+      reverseRatio: 4.62,
+      redlineRpm: 7500,
+      idleRpm: 800,
+      peakTorqueNm: 520,
+      peakTorqueRpm: 3000,
+      torqueFalloff: 0.2,
+      launchRpm: 5000,
+      upshiftRpm: 7300,
+      shiftTime: 0.1,
+      engineBrake: 0.28,
+      rollGain: 0.05,
+      pitchGain: 0.04,
+      suspensionLag: 0.11,
+    },
     maxHp: 125,
     engineeringNote:
       "Rear twin-turbo flat-six putting massive traction over the rear axle, paired with stainless skid plates.",
@@ -192,6 +391,39 @@ export const VEHICLE_SPECS = {
     offroadRetention: 0.85,
     turnRate: 1.82,
     mass: 2740,
+    // Driving model (drivingModel.js) — see docs/DRIVING-MODEL.md
+    drive: {
+      layout: "AWD",
+      frontTorqueSplit: 0.35,
+      weightFront: 0.55,
+      cgHeight: 0.98,
+      tireGrip: 0.92,
+      peakSlipDeg: 9.0,
+      rearGripBias: 1.1,
+      loadSensitivity: 0.15,
+      rollStiffnessFront: 0.64,
+      downforceClA: 0.0,
+      aeroBalanceFront: 0.5,
+      brakeG: 0.9,
+      brakeBiasFront: 0.66,
+      maxSteerDeg: 33,
+      steerRackRate: 2.6,
+      yawInertiaScale: 1.15,
+      gears: [4.17, 2.34, 1.52, 1.14, 0.87, 0.69],
+      reverseRatio: 3.4,
+      redlineRpm: 5500,
+      idleRpm: 700,
+      peakTorqueNm: 480,
+      peakTorqueRpm: 2500,
+      torqueFalloff: 0.3,
+      launchRpm: 2200,
+      upshiftRpm: 5200,
+      shiftTime: 0.38,
+      engineBrake: 0.3,
+      rollGain: 0.11,
+      pitchGain: 0.065,
+      suspensionLag: 0.17,
+    },
     maxHp: 185,
     engineeringNote:
       "High-roof overland cargo rig with dual hinged rear barn doors (0° to 110°) and brutal ramming mass.",
@@ -217,6 +449,38 @@ export const VEHICLE_SPECS = {
     offroadRetention: 0.99,
     turnRate: 2.75,
     mass: 1090,
+    // Driving model (drivingModel.js) — see docs/DRIVING-MODEL.md
+    drive: {
+      layout: "RWD",
+      weightFront: 0.4,
+      cgHeight: 0.55,
+      tireGrip: 1.05,
+      peakSlipDeg: 9.5,
+      rearGripBias: 1.02,
+      loadSensitivity: 0.12,
+      rollStiffnessFront: 0.5,
+      downforceClA: 0.4,
+      aeroBalanceFront: 0.45,
+      brakeG: 1.1,
+      brakeBiasFront: 0.58,
+      maxSteerDeg: 34,
+      steerRackRate: 3.8,
+      yawInertiaScale: 0.9,
+      gears: [2.92, 2.05, 1.56, 1.2, 0.96],
+      reverseRatio: 3.1,
+      redlineRpm: 7000,
+      idleRpm: 900,
+      peakTorqueNm: 340,
+      peakTorqueRpm: 5000,
+      torqueFalloff: 0.25,
+      launchRpm: 4200,
+      upshiftRpm: 6800,
+      shiftTime: 0.14,
+      engineBrake: 0.3,
+      rollGain: 0.065,
+      pitchGain: 0.045,
+      suspensionLag: 0.1,
+    },
     maxHp: 105,
     engineeringNote:
       "Featherweight chromoly spaceframe with rear-engine hatch, long-travel arms, and effortless dune flotation.",
@@ -427,6 +691,10 @@ function createBullBarMesh(trackWidth, tier = 1) {
   return g;
 }
 
+// Distance (m) at which GLB vehicles swap to LOD1 (hysteresis on the way back).
+const LOD_ENTER_DIST = 42;
+const LOD_EXIT_DIST = 36;
+
 export function createVehicleMesh(type, options = {}) {
   const spec = VEHICLE_SPECS[type] || VEHICLE_SPECS.starter_truck;
   const stripped = Boolean(options.stripped);
@@ -443,13 +711,28 @@ export function createVehicleMesh(type, options = {}) {
   const bodyW = spec.trackWidth - 0.16;
   const totalLen = spec.wheelbase + 1.25;
 
+  // GLB art (models/<type>.glb via modelLoader.js) when preloaded; procedural rig otherwise.
+  // options.procedural forces the old rig (debug / budget fallback).
+  const tpl = options.procedural ? null : getVehicleTemplate(spec.id);
+  const RH = spec.rideHeight;
+  const tplPivotPos = (name) => {
+    const p = tpl && tpl.pivots[name];
+    return p ? [p.pos.x, p.pos.y - RH, p.pos.z] : null;
+  };
+  const tplSocketPos = (name) => {
+    const so = tpl && tpl.sockets[name];
+    return so ? [so.pos.x, so.pos.y - RH, so.pos.z] : null;
+  };
+
   // Shared 512x512 atlas + strictly 3 core materials (bodyMat, glassMat, lightMat)
-  const atlasTex = createVehicleAtlasTexture(bodyColor, spec.accentColor);
-  const bodyMat = new THREE.MeshStandardMaterial({
-    map: atlasTex,
-    roughness: 0.38,
-    metalness: 0.34,
-  });
+  // GLB path: one shared 1024 atlas, paint tinted in-shader (bodyMat.color is still the livery tint).
+  const bodyMat = tpl
+    ? createPaintMaterial(bodyColor, spec.accentColor)
+    : new THREE.MeshStandardMaterial({
+        map: createVehicleAtlasTexture(bodyColor, spec.accentColor),
+        roughness: 0.38,
+        metalness: 0.34,
+      });
   const glassMat = MAT_GLASS;
   const hlLeftMat = MAT_HEADLIGHT.clone();
   const hlRightMat = MAT_HEADLIGHT.clone();
@@ -667,6 +950,8 @@ export function createVehicleMesh(type, options = {}) {
   const makePivot = (name, x, y, z, axis, openAngle) => {
     const g = new THREE.Group();
     g.name = name;
+    const tp = tplPivotPos(name);
+    if (tp) [x, y, z] = tp;
     g.position.set(x, y, z);
     chassisGroup.add(g);
     const entry = { node: g, axis, openAngle, open: false, progress: 0 };
@@ -674,43 +959,90 @@ export function createVehicleMesh(type, options = {}) {
     return entry;
   };
 
+  // Instantiate template parts (shared geometry) as meshes under `parent`.
+  const tplMat = (part) => {
+    if (part.material) return part.material;
+    if (part.key === "glass") return glassMat;
+    if (part.key === "tail") return vehTaillightMat;
+    return bodyMat;
+  };
+  const mountParts = (parent, parts, name) => {
+    const meshes = [];
+    parts.forEach((part, i) => {
+      const m = new THREE.Mesh(part.geometry, tplMat(part));
+      m.name = parts.length > 1 ? `${name}_${i}` : name;
+      parent.add(m);
+      meshes.push(m);
+    });
+    return meshes;
+  };
+  const tplPivotBox = (name) => (tpl && tpl.pivots[name] && tpl.pivots[name].box) || null;
+  const glbHiMeshes = [];
+
   // Hood_Pivot (rear edge of hood)
   const hoodPivot = makePivot("Hood_Pivot", 0, hoodY, hoodHingeZ, "x", -THREE.MathUtils.degToRad(70));
-  const hoodMesh = new THREE.Mesh(new THREE.BoxGeometry(bodyW - 0.12, 0.12, hoodLen), bodyMat);
-  hoodMesh.position.set(0, 0.02, hoodLen * 0.5);
-  hoodPivot.node.add(hoodMesh);
-  addTapCollider(hoodPivot.node, bodyW - 0.1, 0.24, hoodLen, 0, 0.05, hoodLen * 0.5, { kind: "pivot", key: "Hood_Pivot" });
+  const hoodBox = tplPivotBox("Hood_Pivot");
+  let hoodTopY = 0.086;
+  let hoodCenterZ = hoodLen * 0.5;
+  if (hoodBox) {
+    glbHiMeshes.push(...mountParts(hoodPivot.node, tpl.pivots.Hood_Pivot.parts, "Hood"));
+    hoodLen = hoodBox.max.z - hoodBox.min.z;
+    hoodTopY = hoodBox.max.y + 0.006;
+    hoodCenterZ = (hoodBox.max.z + hoodBox.min.z) * 0.5;
+    const hc = new THREE.Vector3();
+    hoodBox.getCenter(hc);
+    const hs = new THREE.Vector3();
+    hoodBox.getSize(hs);
+    addTapCollider(hoodPivot.node, hs.x, Math.max(0.24, hs.y), hs.z, hc.x, hc.y, hc.z, { kind: "pivot", key: "Hood_Pivot" });
+  } else {
+    const hoodMesh = new THREE.Mesh(new THREE.BoxGeometry(bodyW - 0.12, 0.12, hoodLen), bodyMat);
+    hoodMesh.position.set(0, 0.02, hoodLen * 0.5);
+    hoodPivot.node.add(hoodMesh);
+    addTapCollider(hoodPivot.node, bodyW - 0.1, 0.24, hoodLen, 0, 0.05, hoodLen * 0.5, { kind: "pivot", key: "Hood_Pivot" });
+  }
 
   // Toggleable racing decal overlays (hidden when "none")
   const decalStripeMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
   const decalHazardMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
   const decalNumberMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
   const hoodStripeL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.015, hoodLen * 0.94), decalStripeMat);
-  hoodStripeL.position.set(-0.14, 0.086, hoodLen * 0.5);
+  hoodStripeL.position.set(-0.14, hoodTopY, hoodCenterZ);
   const hoodStripeR = hoodStripeL.clone();
   hoodStripeR.position.x = 0.14;
   hoodPivot.node.add(hoodStripeL, hoodStripeR);
 
   const hazardBand = new THREE.Mesh(new THREE.BoxGeometry(bodyW - 0.16, 0.016, 0.22), decalHazardMat);
-  hazardBand.position.set(0, 0.087, hoodLen * 0.72);
+  hazardBand.position.set(0, hoodTopY + 0.001, hoodBox ? hoodBox.min.z + hoodLen * 0.72 : hoodLen * 0.72);
   hoodPivot.node.add(hazardBand);
 
   // DoorL_Pivot / DoorR_Pivot (front A-pillar hinge edge)
   const doorLPivot = makePivot("DoorL_Pivot", -bodyW * 0.5, doorY, doorHingeZ, "y", -THREE.MathUtils.degToRad(65));
-  const doorLMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, doorH, doorLen), bodyMat);
-  doorLMesh.position.set(0.02, 0.04, -doorLen * 0.5);
-  doorLPivot.node.add(doorLMesh);
+  const doorBoxL = tplPivotBox("DoorL_Pivot");
+  if (doorBoxL) {
+    glbHiMeshes.push(...mountParts(doorLPivot.node, tpl.pivots.DoorL_Pivot.parts, "DoorL"));
+    doorLen = doorBoxL.max.z - doorBoxL.min.z;
+    doorH = doorBoxL.max.y - doorBoxL.min.y;
+  } else {
+    const doorLMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, doorH, doorLen), bodyMat);
+    doorLMesh.position.set(0.02, 0.04, -doorLen * 0.5);
+    doorLPivot.node.add(doorLMesh);
+  }
   const doorDecalL = new THREE.Mesh(new THREE.BoxGeometry(0.016, doorH * 0.58, doorLen * 0.44), decalNumberMat);
-  doorDecalL.position.set(-0.042, 0.04, -doorLen * 0.5);
+  doorDecalL.position.set(doorBoxL ? doorBoxL.min.x - 0.006 : -0.042, 0.04, -doorLen * 0.5);
   doorLPivot.node.add(doorDecalL);
   addTapCollider(doorLPivot.node, 0.24, doorH, doorLen, 0, 0.04, -doorLen * 0.5, { kind: "pivot", key: "DoorL_Pivot" });
 
   const doorRPivot = makePivot("DoorR_Pivot", bodyW * 0.5, doorY, doorHingeZ, "y", THREE.MathUtils.degToRad(65));
-  const doorRMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, doorH, doorLen), bodyMat);
-  doorRMesh.position.set(-0.02, 0.04, -doorLen * 0.5);
-  doorRPivot.node.add(doorRMesh);
+  const doorBoxR = tplPivotBox("DoorR_Pivot");
+  if (doorBoxR) {
+    glbHiMeshes.push(...mountParts(doorRPivot.node, tpl.pivots.DoorR_Pivot.parts, "DoorR"));
+  } else {
+    const doorRMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, doorH, doorLen), bodyMat);
+    doorRMesh.position.set(-0.02, 0.04, -doorLen * 0.5);
+    doorRPivot.node.add(doorRMesh);
+  }
   const doorDecalR = new THREE.Mesh(new THREE.BoxGeometry(0.016, doorH * 0.58, doorLen * 0.44), decalNumberMat);
-  doorDecalR.position.set(0.042, 0.04, -doorLen * 0.5);
+  doorDecalR.position.set(doorBoxR ? doorBoxR.max.x + 0.006 : 0.042, 0.04, -doorLen * 0.5);
   doorRPivot.node.add(doorDecalR);
   addTapCollider(doorRPivot.node, 0.24, doorH, doorLen, 0, 0.04, -doorLen * 0.5, { kind: "pivot", key: "DoorR_Pivot" });
 
@@ -736,7 +1068,27 @@ export function createVehicleMesh(type, options = {}) {
   const trunkPivot = makePivot("Trunk_Pivot", 0, rearHingeY, rearHingeZ, "x", trunkOpenAngle);
   let vanDoorLPivot = null;
   let vanDoorRPivot = null;
-  if (spec.rearDoorType === "tailgate") {
+  const trunkBox = tplPivotBox("Trunk_Pivot");
+  if (tpl && spec.rearDoorType === "van_doors" && tpl.pivots.VanDoorL_Pivot && tpl.pivots.VanDoorR_Pivot) {
+    vanDoorLPivot = makePivot("VanDoorL_Pivot", 0, 0, 0, "y", -THREE.MathUtils.degToRad(110));
+    vanDoorRPivot = makePivot("VanDoorR_Pivot", 0, 0, 0, "y", THREE.MathUtils.degToRad(110));
+    [vanDoorLPivot, vanDoorRPivot].forEach((vp) => {
+      const tp = tpl.pivots[vp.node.name];
+      glbHiMeshes.push(...mountParts(vp.node, tp.parts, vp.node.name.replace("_Pivot", "")));
+      const c = new THREE.Vector3();
+      const sz = new THREE.Vector3();
+      tp.box.getCenter(c);
+      tp.box.getSize(sz);
+      addTapCollider(vp.node, sz.x, sz.y, Math.max(0.26, sz.z), c.x, c.y, c.z, { kind: "pivot", key: "Trunk_Pivot" });
+    });
+  } else if (trunkBox) {
+    glbHiMeshes.push(...mountParts(trunkPivot.node, tpl.pivots.Trunk_Pivot.parts, "Trunk"));
+    const c = new THREE.Vector3();
+    const sz = new THREE.Vector3();
+    trunkBox.getCenter(c);
+    trunkBox.getSize(sz);
+    addTapCollider(trunkPivot.node, sz.x, Math.max(0.26, sz.y), Math.max(0.26, sz.z), c.x, c.y, c.z, { kind: "pivot", key: "Trunk_Pivot" });
+  } else if (spec.rearDoorType === "tailgate") {
     const tg = new THREE.Mesh(new THREE.BoxGeometry(bodyW, 0.36, 0.12), bodyMat);
     tg.position.set(0, 0.18, 0);
     trunkPivot.node.add(tg);
@@ -768,6 +1120,13 @@ export function createVehicleMesh(type, options = {}) {
   const registerSocket = (id, socketType, parent, x, y, z, tapSize, requiresOpen = null) => {
     const node = new THREE.Group();
     node.name = id;
+    if (tpl && parent === chassisGroup) {
+      const tp = tplSocketPos(id);
+      if (tp) [x, y, z] = tp;
+    } else if (tpl && parent && parent.name && tpl.pivots[parent.name] && tpl.pivots[parent.name].sockets[id]) {
+      const lp = tpl.pivots[parent.name].sockets[id].pos;
+      [x, y, z] = [lp.x, lp.y, lp.z];
+    }
     node.position.set(x, y, z);
     parent.add(node);
     const tapCollider = addTapCollider(node, tapSize[0], tapSize[1], tapSize[2], 0, 0, 0, {
@@ -841,7 +1200,7 @@ export function createVehicleMesh(type, options = {}) {
   tlL.position.set(-bodyW * 0.34, 0.48, -totalLen * 0.5);
   const tlR = tlL.clone();
   tlR.position.x = bodyW * 0.34;
-  bodyGroup.add(tlL, tlR);
+  if (!tpl) bodyGroup.add(tlL, tlR);
 
   const makeGlowCone = (xPos) => {
     const geo = new THREE.ConeGeometry(1.15, 7.2, 10, 1, true);
@@ -891,9 +1250,64 @@ export function createVehicleMesh(type, options = {}) {
     }
   };
 
+  // GLB wheel: hub-centred template parts (tyre on the paint/atlas material, rim on its own tintable
+  // material flagged isRim), scaled per tier like createWheelMesh, with an LOD1 child for distance.
+  const WHEEL_IDS = ["FL", "FR", "RL", "RR"];
+  const createGlbWheel = (idx, tier) => {
+    const grp = new THREE.Group();
+    const rScale = 1 + Math.max(0, tier - 1) * 0.065;
+    const wScale = 1 + Math.max(0, tier - 1) * 0.08;
+    const hi = new THREE.Group();
+    hi.name = "WheelHi";
+    const rimColor = tier <= 1 ? 0x94a3b8 : tier === 2 ? 0xa855f7 : 0xf59e0b;
+    let rimMat = null;
+    tpl.wheels[WHEEL_IDS[idx]].parts.forEach((part) => {
+      let mat = tplMat(part);
+      if (part.key === "rim") {
+        rimMat = rimMat || createRimMaterial(rimColor);
+        mat = rimMat;
+      }
+      const m = new THREE.Mesh(part.geometry, mat);
+      if (part.key === "rim") {
+        m.userData.isRim = true;
+        m.userData.defaultRimColor = rimColor;
+      }
+      hi.add(m);
+    });
+    grp.add(hi);
+    if (tpl.wheelLod) {
+      const lo = new THREE.Group();
+      lo.name = "WheelLod";
+      tpl.wheelLod.forEach((part) => {
+        const m = new THREE.Mesh(part.geometry, part.key === "rim" ? rimMat || createRimMaterial(rimColor) : tplMat(part));
+        if (part.key === "rim") {
+          m.userData.isRim = true;
+          m.userData.defaultRimColor = rimColor;
+        }
+        lo.add(m);
+      });
+      // LOD1 wheel is authored for the left side; mirror for the right
+      if (idx === 1 || idx === 3) lo.scale.x = -1;
+      lo.visible = false;
+      grp.add(lo);
+      grp.userData.lodHi = hi;
+      grp.userData.lodLo = lo;
+    }
+    grp.scale.set(wScale, rScale, rScale);
+    grp.userData.effectiveRadius = spec.wheelRadius * rScale;
+    return grp;
+  };
+
   // Attach/Detach mesh builder mapped purely by socketType
   const buildSocketVisual = (socket, part) => {
     const tier = part.tier || 1;
+    if (socket.socketType === "U-01_Wheel" && tpl) {
+      const m = createGlbWheel(socket.wheelIdx, tier);
+      applyRimToWheel(m, currentRimStyle);
+      wheelPivots[socket.wheelIdx].position.y = m.userData.effectiveRadius;
+      wheelMeshes[socket.wheelIdx] = m;
+      return m;
+    }
     if (socket.socketType === "U-01_Wheel") {
       const m = createWheelMesh(spec.wheelRadius, spec.wheelWidth, tier);
       applyRimToWheel(m, currentRimStyle);
@@ -1093,7 +1507,59 @@ export function createVehicleMesh(type, options = {}) {
 
   chassisGroup.position.y = spec.rideHeight;
 
-  return {
+  // ------------------------------------------------------------------
+  // GLB skin: replace the procedural shell with the template body (+ LOD1 for distant cars)
+  // ------------------------------------------------------------------
+  let lodState = null;
+  if (tpl) {
+    frameGroup.visible = false;
+    bodyGroup.children.slice().forEach((ch) => {
+      if (ch !== tlL && ch !== tlR) bodyGroup.remove(ch);
+    });
+    suspensionGroup.visible = false;
+    const glbBody = new THREE.Group();
+    glbBody.name = "BodyGLB";
+    glbBody.position.y = -RH; // template is authored in the root frame
+    mountParts(glbBody, tpl.body, "BodyShell");
+    chassisGroup.add(glbBody);
+    if (tpl.bodyLod && tpl.bodyLod.length) {
+      const glbLod = new THREE.Group();
+      glbLod.name = "BodyGLB_LOD1";
+      glbLod.position.y = -RH;
+      glbLod.visible = false;
+      mountParts(glbLod, tpl.bodyLod, "BodyShellLod");
+      chassisGroup.add(glbLod);
+      lodState = { hi: glbBody, lo: glbLod, far: false };
+      const camPos = new THREE.Vector3();
+      const rootPos = new THREE.Vector3();
+      // Switch on distance to the camera. Runs from the always-drawn contact shadow (1 frame latency, no game.js hook).
+      shadowPlane.onBeforeRender = (_r, _s, camera) => {
+        camera.getWorldPosition(camPos);
+        root.getWorldPosition(rootPos);
+        const d2 = camPos.distanceToSquared(rootPos);
+        const far = lodState.far ? d2 > LOD_EXIT_DIST * LOD_EXIT_DIST : d2 > LOD_ENTER_DIST * LOD_ENTER_DIST;
+        if (far === lodState.far) return;
+        lodState.far = far;
+        lodState.hi.visible = !far;
+        lodState.lo.visible = far;
+        glbHiMeshes.forEach((m) => (m.visible = !far));
+        // under-hood parts are invisible from distance: skip their draw calls
+        ["Socket_Battery", "Socket_Engine", "Socket_FuelTank"].forEach((id) => {
+          const sk = sockets[id];
+          if (sk && sk.mesh) sk.mesh.visible = !far;
+        });
+        for (let i = 0; i < wheelMeshes.length; i++) {
+          const w = wheelMeshes[i];
+          if (w && w.userData.lodHi) {
+            w.userData.lodHi.visible = !far;
+            w.userData.lodLo.visible = far;
+          }
+        }
+      };
+    }
+  }
+
+  const rig = {
     type,
     spec,
     root,
@@ -1135,5 +1601,9 @@ export function createVehicleMesh(type, options = {}) {
       if (fan) fan.rotation.z += dt * (4.5 + rpmNorm * 26);
     },
     setLights,
+    isGlb: Boolean(tpl),
+    getLodLevel: () => (lodState && lodState.far ? 1 : 0),
   };
+  registerVehicleVfx(rig);
+  return rig;
 }

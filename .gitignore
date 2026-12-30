@@ -18,3 +18,16 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
+
+# art pipeline scratch
+tools/blender/build/
+tools/blender/node_modules
+tools/validate/node_modules
+tools/validate/out/
+# Node
+node_modules/
+firebase-debug.log
+firestore-debug.log
+# CI-generated signing keys (never commit)
+my-upload-key.jks
+*.jks
