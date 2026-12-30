@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.LobbyPlayerState
 import com.example.data.MatchLobby
+import com.example.data.MultiplayerPolicy
 import com.example.data.RustbeltRepository
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -15,7 +16,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -127,6 +130,73 @@ class LobbyViewModel(
         initialValue = emptyList(),
       )
 
+  // Presence heartbeat + host migration loop. Runs for the lifetime of the active lobby and is
+  // cancelled (collectLatest) as soon as the player leaves or switches lobby.
+  private val presenceJob =
+    viewModelScope.launch {
+      _activeLobbyId.collectLatest { lobbyId ->
+        if (lobbyId != null) runPresenceLoop(lobbyId)
+      }
+    }
+
+  private suspend fun runPresenceLoop(lobbyId: String) {
+    var trackedHostId: String? = null
+    var hostAbsentSinceMs: Long? = null
+    var claimEligibleSinceMs: Long? = null
+    var lastClaimAttemptMs = 0L
+    while (true) {
+      val lobby = currentLobby.value
+      if (lobby != null && lobby.id == lobbyId && lobby.status != "finished") {
+        val now = System.currentTimeMillis()
+        repository.heartbeat(
+          lobbyId = lobbyId,
+          memberUids = lobby.memberUids,
+          isHostOfWaitingLobby = lobby.status == "waiting" && lobby.hostId == currentUserId,
+        )
+
+        // --- Host migration (deterministic: lowest-joined fresh member claims first) ---
+        if (lobby.hostId != trackedHostId) {
+          trackedHostId = lobby.hostId
+          hostAbsentSinceMs = null
+          claimEligibleSinceMs = null
+        }
+        val players = lobbyPlayers.value
+        val hostVisible = players.any { it.userId == lobby.hostId }
+        hostAbsentSinceMs = if (hostVisible) null else (hostAbsentSinceMs ?: now)
+        val delayMs =
+          MultiplayerPolicy.hostClaimDelayMs(
+            myUid = currentUserId,
+            hostId = lobby.hostId,
+            memberUids = lobby.memberUids,
+            presences =
+              players.map {
+                MultiplayerPolicy.Presence(
+                  uid = it.userId,
+                  lastSeenMs = (it.lastSeen ?: it.updatedAt)?.toDate()?.time,
+                )
+              },
+            nowMs = now,
+            hostAbsentSinceMs = hostAbsentSinceMs,
+          )
+        if (delayMs == null) {
+          claimEligibleSinceMs = null
+        } else {
+          val since = claimEligibleSinceMs ?: now.also { claimEligibleSinceMs = it }
+          if (now - since >= delayMs && now - lastClaimAttemptMs >= MultiplayerPolicy.HOST_CLAIM_RETRY_MS) {
+            lastClaimAttemptMs = now
+            repository.claimHostIfStale(lobbyId).onSuccess { claimed ->
+              if (claimed) {
+                Log.i(TAG, "Host migrated to $currentUserId for lobby $lobbyId")
+                lastSyncedStormPhase = -1L // new host re-asserts the storm phase
+              }
+            }
+          }
+        }
+      }
+      delay(MultiplayerPolicy.PRESENCE_TICK_MS)
+    }
+  }
+
   fun clearMessage() {
     _actionMessage.value = null
   }
@@ -181,14 +251,13 @@ class LobbyViewModel(
   }
 
   fun leaveCurrentLobby() {
-    val lobby = currentLobby.value
     val lobbyId = _activeLobbyId.value
     _activeLobbyId.value = null
     lastSyncedStormPhase = -1L
-    if (lobbyId != null && lobby != null && lobby.status == "waiting") {
-      viewModelScope.launch {
-        repository.leaveWaitingLobby(lobbyId, isHost = lobby.hostId == currentUserId)
-      }
+    if (lobbyId != null) {
+      // Any state: hands host to the next member if we are host, removes us from the roster,
+      // deletes our player doc, and deletes the lobby if we were the last member.
+      viewModelScope.launch { repository.leaveLobby(lobbyId) }
     }
   }
 

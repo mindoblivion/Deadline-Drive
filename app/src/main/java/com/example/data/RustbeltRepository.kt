@@ -18,6 +18,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
+/** One coalescable player-transform write (latest wins while a write is in flight). */
+internal data class TransformWrite(
+  val lobbyId: String,
+  val uid: String,
+  val fields: Map<String, Any>,
+)
+
 internal fun sanitizeFiniteDouble(
   value: Double,
   min: Double,
@@ -40,6 +47,13 @@ class RustbeltRepository(
       "cargo_van",
       "desert_buggy",
     )
+
+  // Coalescing guard for syncPlayerTransform: at most one transform write in flight per client;
+  // while one is in flight only the newest pending transform is kept (older ones are dropped).
+  private val transformGate = LatestWinsGate<TransformWrite>()
+
+  @Volatile private var lastPlayerWriteMs: Long = 0L
+  @Volatile private var lastLobbyHeartbeatMs: Long = 0L
 
   private fun requireUserId(): String =
     auth.currentUser?.uid
@@ -208,6 +222,16 @@ class RustbeltRepository(
         .map { snapshot ->
           snapshot
             .toObjects(MatchLobby::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .filterNot { lobby ->
+              // Client-side abandoned-lobby filter: the host heart-beats updatedAt every 30 s while
+              // waiting. Authoritative deletion belongs in a scheduled Cloud Function (see
+              // docs/MULTIPLAYER-SCALING.md).
+              MultiplayerPolicy.isWaitingLobbyStale(
+                updatedAtMs = lobby.updatedAt?.toDate()?.time,
+                createdAtMs = lobby.createdAt?.toDate()?.time,
+                nowMs = System.currentTimeMillis(),
+              )
+            }
             .sortedByDescending { it.createdAt?.seconds ?: 0L }
         }
         .catch { error ->
@@ -332,6 +356,7 @@ class RustbeltRepository(
           "partsLevel" to 0L,
           "alive" to true,
           "placement" to 0L,
+          "lastSeen" to FieldValue.serverTimestamp(),
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
@@ -417,12 +442,14 @@ class RustbeltRepository(
               "partsLevel" to 0L,
               "alive" to true,
               "placement" to 0L,
+              "lastSeen" to FieldValue.serverTimestamp(),
               "createdAt" to FieldValue.serverTimestamp(),
               "updatedAt" to FieldValue.serverTimestamp(),
             )
           )
           .await()
       }
+      lastPlayerWriteMs = System.currentTimeMillis()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -455,44 +482,188 @@ class RustbeltRepository(
     }
   }
 
-  suspend fun leaveWaitingLobby(lobbyId: String, isHost: Boolean): Result<Unit> {
+  /** Kept for existing callers; leaving now works in any lobby state (see [leaveLobby]). */
+  suspend fun leaveWaitingLobby(lobbyId: String, @Suppress("UNUSED_PARAMETER") isHost: Boolean): Result<Unit> =
+    leaveLobby(lobbyId)
+
+  /**
+   * Leave a lobby in one transaction:
+   *  - last member: deletes the lobby (abandoned-lobby cleanup by the last leaver);
+   *  - host with others left: hands host to the next member in join order who has a player doc;
+   *  - anyone else: removes themselves from memberUids (waiting or active lobbies);
+   *  - finished lobbies are terminal: only the own player doc is deleted (unless last member).
+   * The leaver's own player doc is always deleted.
+   */
+  suspend fun leaveLobby(lobbyId: String): Result<Unit> {
     val docPath = "lobbies/$lobbyId"
     return try {
       val uid = requireUserId()
       val lobbyRef = db.collection("lobbies").document(lobbyId)
-      val playerRef = lobbyRef.collection("players").document(uid)
-      playerRef.delete().await()
-      if (isHost) {
-        val snap = lobbyRef.get().await()
-        if (snap.exists() && snap.getString("status") == "waiting") {
-          lobbyRef.delete().await()
-        }
-      } else {
-        db.runTransaction { tx ->
+      val playersRef = lobbyRef.collection("players")
+      val playerRef = playersRef.document(uid)
+      db.runTransaction<Any?> { tx ->
           val snap = tx.get(lobbyRef)
-          if (snap.exists() && snap.getString("status") == "waiting") {
-            val members =
-              (snap.get("memberUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
-            if (uid in members) {
-              val nextMembers = members.filter { it != uid }
+          if (!snap.exists()) {
+            tx.delete(playerRef)
+            return@runTransaction null
+          }
+          val status = snap.getString("status") ?: "finished"
+          val hostId = snap.getString("hostId") ?: ""
+          val members =
+            (snap.get("memberUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+          val remaining = members.filter { it != uid }
+          when {
+            uid in members && remaining.isEmpty() -> tx.delete(lobbyRef)
+            status == "finished" || uid !in members -> Unit
+            hostId == uid -> {
+              // Reads must precede writes in a transaction: find the first remaining member
+              // (join order) that still has a player doc.
+              var newHost: String? = null
+              var newHostCallsign: String? = null
+              for (candidate in remaining) {
+                val cSnap = tx.get(playersRef.document(candidate))
+                if (cSnap.exists()) {
+                  newHost = candidate
+                  newHostCallsign = cSnap.getString("callsign")
+                  break
+                }
+              }
+              if (newHost != null) {
+                tx.update(
+                  lobbyRef,
+                  mapOf(
+                    "hostId" to newHost,
+                    "hostCallsign" to sanitizeCallsign(newHostCallsign ?: "Driver"),
+                    "memberUids" to remaining,
+                    "playerCount" to remaining.size.toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                  ),
+                )
+              } else if (status == "waiting") {
+                // Nobody else ever created a player doc: the waiting lobby is effectively empty.
+                tx.delete(lobbyRef)
+              }
+            }
+            else ->
               tx.update(
                 lobbyRef,
                 mapOf(
-                  "memberUids" to nextMembers,
-                  "playerCount" to nextMembers.size.toLong(),
+                  "memberUids" to remaining,
+                  "playerCount" to remaining.size.toLong(),
                   "updatedAt" to FieldValue.serverTimestamp(),
                 ),
               )
-            }
           }
+          tx.delete(playerRef)
+          null
         }
-          .await()
-      }
+        .await()
+      transformGate.reset()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Presence heartbeat, called every few seconds while in a lobby. Writes the player's lastSeen
+   * (and refreshes its memberUids copy, which the players query relies on) only when no transform
+   * write happened within [MultiplayerPolicy.PLAYER_HEARTBEAT_MS]. The host of a waiting lobby
+   * also bumps the lobby's updatedAt every [MultiplayerPolicy.LOBBY_HEARTBEAT_MS] so abandoned
+   * lobbies can be filtered out of the browser.
+   */
+  suspend fun heartbeat(lobbyId: String, memberUids: List<String>, isHostOfWaitingLobby: Boolean): Result<Unit> {
+    var docPath = "lobbies/$lobbyId"
+    return try {
+      val uid = requireUserId()
+      val now = System.currentTimeMillis()
+      val lobbyRef = db.collection("lobbies").document(lobbyId)
+      if (now - lastPlayerWriteMs >= MultiplayerPolicy.PLAYER_HEARTBEAT_MS && !transformGate.isBusy) {
+        val playerRef = lobbyRef.collection("players").document(uid)
+        docPath = playerRef.path
+        val safeMembers = if (uid in memberUids) memberUids.take(25) else (memberUids + uid).take(25)
+        lastPlayerWriteMs = now
+        playerRef
+          .update(
+            mapOf(
+              "memberUids" to safeMembers,
+              "lastSeen" to FieldValue.serverTimestamp(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          .await()
+      }
+      if (isHostOfWaitingLobby && now - lastLobbyHeartbeatMs >= MultiplayerPolicy.LOBBY_HEARTBEAT_MS) {
+        docPath = lobbyRef.path
+        lastLobbyHeartbeatMs = now
+        lobbyRef.update(mapOf("updatedAt" to FieldValue.serverTimestamp())).await()
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Host migration: claim host of [lobbyId] if (and only if) the current host's player doc is gone
+   * or stale. Election order is decided by the caller (MultiplayerPolicy.hostClaimDelayMs); this
+   * transaction re-checks everything against the server so concurrent claimers cannot both win:
+   * the first commit changes hostId and every later attempt sees a fresh host and aborts.
+   * Returns true when this client became host.
+   */
+  suspend fun claimHostIfStale(lobbyId: String): Result<Boolean> {
+    val docPath = "lobbies/$lobbyId"
+    return try {
+      val uid = requireUserId()
+      val lobbyRef = db.collection("lobbies").document(lobbyId)
+      val playersRef = lobbyRef.collection("players")
+      val claimed =
+        db.runTransaction<Boolean> { tx ->
+            val snap = tx.get(lobbyRef)
+            if (!snap.exists()) return@runTransaction false
+            val status = snap.getString("status") ?: "finished"
+            if (status == "finished") return@runTransaction false
+            val oldHost = snap.getString("hostId") ?: return@runTransaction false
+            if (oldHost == uid) return@runTransaction false
+            val members =
+              (snap.get("memberUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            if (uid !in members) return@runTransaction false
+            val mySnap = tx.get(playersRef.document(uid))
+            if (!mySnap.exists()) return@runTransaction false
+            val hostSnap = tx.get(playersRef.document(oldHost))
+            val hostLastSeen =
+              (hostSnap.getTimestamp("lastSeen") ?: hostSnap.getTimestamp("updatedAt"))?.toDate()?.time
+            val hostGone =
+              !hostSnap.exists() ||
+                MultiplayerPolicy.isStale(hostLastSeen, System.currentTimeMillis())
+            if (!hostGone) return@runTransaction false
+            // A host whose doc was deleted is dropped from the roster; a merely stale host stays a
+            // member (they may reconnect as a regular player).
+            val nextMembers = if (hostSnap.exists()) members else members.filter { it != oldHost }
+            tx.update(
+              lobbyRef,
+              mapOf(
+                "hostId" to uid,
+                "hostCallsign" to sanitizeCallsign(mySnap.getString("callsign") ?: "Driver"),
+                "memberUids" to nextMembers,
+                "playerCount" to nextMembers.size.toLong(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+              ),
+            )
+            true
+          }
+          .await()
+      Result.success(claimed)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
       Result.failure(e)
     }
   }
@@ -515,39 +686,73 @@ class RustbeltRepository(
     checkpointsCrossed: Long = 0L,
     syncStormPhase: Boolean = true,
   ): Result<Unit> {
-    var docPath = "lobbies/$lobbyId/players"
+    var docPath = "lobbies/$lobbyId"
     return try {
       val uid = requireUserId()
-      val safeMembers = if (uid in memberUids) memberUids.take(25) else (memberUids + uid).take(25)
-      val playerRef = db.collection("lobbies").document(lobbyId).collection("players").document(uid)
-      docPath = playerRef.path
-      playerRef
-        .update(
-          mapOf(
-            "chassisType" to sanitizeChassis(chassisType),
-            "memberUids" to safeMembers,
-            "x" to sanitizeFiniteDouble(x, -2350.0, 2350.0, 0.0),
-            "y" to sanitizeFiniteDouble(y, -100.0, 300.0, 0.0),
-            "z" to sanitizeFiniteDouble(z, -2350.0, 2350.0, 0.0),
-            "yaw" to sanitizeFiniteDouble(yaw, -100.0, 100.0, 0.0),
-            "speed" to sanitizeFiniteDouble(speed, -150.0, 250.0, 0.0),
-            "health" to health.coerceIn(0L, 100L),
-            "partsLevel" to partsLevel.coerceIn(0L, 50L),
-            "alive" to alive,
-            "placement" to placement.coerceIn(0L, 25L),
-            "checkpointsCrossed" to checkpointsCrossed.coerceIn(0L, 4L),
-            "updatedAt" to FieldValue.serverTimestamp(),
-          )
-        )
-        .await()
-
+      // Storm phase is rare (<= 4 per match) and must not be lost to coalescing: write it directly.
       if (syncStormPhase && isHost && stormPhase in 0L..4L) {
         db.collection("lobbies")
           .document(lobbyId)
           .update(mapOf("stormPhase" to stormPhase, "updatedAt" to FieldValue.serverTimestamp()))
           .await()
       }
-      Result.success(Unit)
+      val safeMembers = if (uid in memberUids) memberUids.take(25) else (memberUids + uid).take(25)
+      val write =
+        TransformWrite(
+          lobbyId = lobbyId,
+          uid = uid,
+          fields =
+            mapOf(
+              "chassisType" to sanitizeChassis(chassisType),
+              "memberUids" to safeMembers,
+              "x" to sanitizeFiniteDouble(x, -2350.0, 2350.0, 0.0),
+              "y" to sanitizeFiniteDouble(y, -100.0, 300.0, 0.0),
+              "z" to sanitizeFiniteDouble(z, -2350.0, 2350.0, 0.0),
+              "yaw" to sanitizeFiniteDouble(yaw, -100.0, 100.0, 0.0),
+              "speed" to sanitizeFiniteDouble(speed, -150.0, 250.0, 0.0),
+              "health" to health.coerceIn(0L, 100L),
+              "partsLevel" to partsLevel.coerceIn(0L, 50L),
+              "alive" to alive,
+              "placement" to placement.coerceIn(0L, 25L),
+              "checkpointsCrossed" to checkpointsCrossed.coerceIn(0L, 4L),
+            ),
+        )
+      // Coalescing guard: if a transform write is in flight, park this one as the latest pending
+      // write (dropping any older pending one) and return; the in-flight writer flushes it.
+      if (!transformGate.offer(write)) return Result.success(Unit)
+      var result: Result<Unit> = Result.success(Unit)
+      var next: TransformWrite? = write
+      try {
+        while (next != null) {
+          val playerRef =
+            db.collection("lobbies").document(next.lobbyId).collection("players").document(next.uid)
+          docPath = playerRef.path
+          lastPlayerWriteMs = System.currentTimeMillis()
+          result =
+            try {
+              playerRef
+                .update(
+                  next.fields +
+                    mapOf(
+                      "lastSeen" to FieldValue.serverTimestamp(),
+                      "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                .await()
+              Result.success(Unit)
+            } catch (e: CancellationException) {
+              throw e
+            } catch (e: Exception) {
+              handleFirestoreError(e, OperationType.UPDATE, docPath)
+              Result.failure(e)
+            }
+          next = transformGate.next()
+        }
+      } catch (t: Throwable) {
+        transformGate.reset() // never leave the gate stuck "in flight" after a cancellation
+        throw t
+      }
+      result
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
