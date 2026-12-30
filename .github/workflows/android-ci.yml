@@ -77,6 +77,57 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      # google-services.json is not committed. GoogleAuthHelper needs R.string.default_web_client_id,
+      # which the google-services plugin generates from it. Use the GOOGLE_SERVICES_JSON secret
+      # (raw JSON or base64) when set; otherwise write an offline placeholder so the build compiles.
+      # Placeholder builds have no working Firebase/Google Sign-In.
+      - name: Provide google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Using committed app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if echo "$GOOGLE_SERVICES_JSON" | head -c1 | grep -q '{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+            fi
+            echo "google-services.json from repo secret." >> "$GITHUB_STEP_SUMMARY"
+          else
+            PKG=$(sed -n 's/.*applicationId = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+            cat > app/google-services.json <<JSON
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "demo-deadline-drive",
+              "storage_bucket": "demo-deadline-drive.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+                  "android_client_info": { "package_name": "$PKG" }
+                },
+                "oauth_client": [
+                  { "client_id": "000000000000-ciplaceholder.apps.googleusercontent.com", "client_type": 3 }
+                ],
+                "api_key": [ { "current_key": "AIzaSyCI-PLACEHOLDER-NOT-A-REAL-KEY-0000" } ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": [
+                      { "client_id": "000000000000-ciplaceholder.apps.googleusercontent.com", "client_type": 3 }
+                    ]
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          JSON
+            echo "⚠️ No GOOGLE_SERVICES_JSON secret: built with a placeholder Firebase config (sign-in/Firestore won't work in these APKs)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       # The release signingConfig reads KEYSTORE_PATH / STORE_PASSWORD / KEY_PASSWORD from env.
       # With repo secrets -> real upload key. Without (forks, or secrets not added yet) ->
       # throwaway key so assembleRelease still exercises R8; that APK is NOT for Play.
