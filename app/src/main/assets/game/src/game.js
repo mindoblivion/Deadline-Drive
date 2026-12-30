@@ -16,6 +16,7 @@ import { AiScavengerManager, StormController } from "./storm.js";
 import { DynamicSkyWeather } from "./skyWeather.js";
 import { computeScaledGridConfig, computeTuningModifiers } from "./raceMath.js";
 import { preloadVehicleModels } from "./modelLoader.js";
+import { emitDust, emitSparks } from "./vfx.js";
 import {
   assistLevelFromSteeringMode,
   createDrivingInputs,
@@ -448,21 +449,7 @@ class RustbeltGame {
     this.playerAvatar.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
     this.worldGroup.add(this.playerAvatar);
 
-    // Lightweight InstancedMesh Dust Particle Pool (48 spheres)
-    const dustGeo = new THREE.SphereGeometry(0.28, 5, 5);
-    const dustMat = new THREE.MeshBasicMaterial({ color: 0xd6b084, transparent: true, opacity: 0.45 });
-    this.dustInst = new THREE.InstancedMesh(dustGeo, dustMat, 48);
-    this.dustParticles = Array.from({ length: 48 }, () => ({ active: false, life: 0, x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0 }));
-    this.dustIdx = 0;
-    this.worldGroup.add(this.dustInst);
-
-    // Lightweight InstancedMesh Collision Spark Pool (32 sparks)
-    const sparkGeo = new THREE.BoxGeometry(0.11, 0.11, 0.38);
-    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
-    this.sparkInst = new THREE.InstancedMesh(sparkGeo, sparkMat, 32);
-    this.sparkParticles = Array.from({ length: 32 }, () => ({ active: false, life: 0, x: 0, y: -50, z: 0, vx: 0, vy: 0, vz: 0 }));
-    this.sparkIdx = 0;
-    this.worldGroup.add(this.sparkInst);
+    // Wheel dust, tyre tracks and collision sparks are drawn by vfx.js (self-driving per vehicle rig).
 
     // Pooled InstancedMesh Hood Damage Smoke (32 puffs)
     const smokeGeo = new THREE.SphereGeometry(0.36, 5, 5);
@@ -490,15 +477,6 @@ class RustbeltGame {
     this.skidMarks = Array.from({ length: 140 }, () => ({ active: false, life: 0, x: 0, y: -50, z: 0, yaw: 0 }));
     this.skidIdx = 0;
     this.worldGroup.add(this.skidInst);
-
-    // Pooled InstancedMesh Off-Road Dirt Tire Ruts (180 soft brown caliche quads)
-    const rutGeo = new THREE.PlaneGeometry(0.42, 1.25);
-    rutGeo.rotateX(-Math.PI / 2);
-    const rutMat = new THREE.MeshBasicMaterial({ color: 0x5c422c, transparent: true, opacity: 0.34, depthWrite: false });
-    this.rutInst = new THREE.InstancedMesh(rutGeo, rutMat, 180);
-    this.dirtRuts = Array.from({ length: 180 }, () => ({ active: false, life: 0, x: 0, y: -50, z: 0, yaw: 0 }));
-    this.rutIdx = 0;
-    this.worldGroup.add(this.rutInst);
 
     // Translucent PB Ghost Replay Car (only visible when a previous personal best exists for this track)
     this._ghostMesh = new THREE.Group();
@@ -569,7 +547,6 @@ class RustbeltGame {
     this._dustAccum = 0;
     this._smokeAccum = 0;
     this._skidAccum = 0;
-    this._rutAccum = 0;
     this._ghostRecord = [];
     this._ghostRecordAccum = 0;
     this._ghostPlayback = this._loadGhostForTrack(this.settings.selectedTrack || "highway_sprint");
@@ -2101,40 +2078,9 @@ class RustbeltGame {
     this._alertTimer = setTimeout(() => banner.classList.add("hidden"), 2800);
   }
 
-  _spawnDust(x, y, z, colorHex = 0xd6b084) {
-    const pq = this.settings.particleQuality || "high";
-    if (pq === "off") return;
-    if (pq === "low" && Math.random() > 0.3) return;
-    const p = this.dustParticles[this.dustIdx];
-    this.dustIdx = (this.dustIdx + 1) % this.dustParticles.length;
-    p.active = true;
-    p.life = 0.65;
-    p.x = x + (Math.random() - 0.5) * 0.6;
-    p.y = y + 0.25;
-    p.z = z + (Math.random() - 0.5) * 0.6;
-    p.vx = (Math.random() - 0.5) * 1.8;
-    p.vy = 1.4 + Math.random() * 1.2;
-    p.vz = (Math.random() - 0.5) * 1.8;
-    this.dustInst.material.color.setHex(colorHex);
-  }
-
   _spawnSparks(x, y, z, count = 10) {
-    if (!this.sparkParticles || (this.settings.particleQuality || "high") === "off") return;
-    const total = (this.settings.particleQuality || "high") === "low" ? Math.ceil(count * 0.5) : count;
-    for (let i = 0; i < total; i++) {
-      const s = this.sparkParticles[this.sparkIdx];
-      this.sparkIdx = (this.sparkIdx + 1) % this.sparkParticles.length;
-      const a = Math.random() * Math.PI * 2;
-      const spd = 4 + Math.random() * 11;
-      s.active = true;
-      s.life = 0.28 + Math.random() * 0.22;
-      s.x = x;
-      s.y = y + 0.65;
-      s.z = z;
-      s.vx = Math.cos(a) * spd;
-      s.vy = 2.6 + Math.random() * 5.2;
-      s.vz = Math.sin(a) * spd;
-    }
+    // Delegates to vfx.js (honours particleQuality via setVfxQuality).
+    emitSparks(x, y + 0.65, z, count);
   }
 
   _spawnSmoke(x, y, z, dark = false) {
@@ -2188,18 +2134,6 @@ class RustbeltGame {
     m.y = y + 0.06;
     m.z = z;
     m.yaw = yaw;
-  }
-
-  _spawnDirtRut(x, y, z, yaw) {
-    if (!this.dirtRuts || (this.settings.particleQuality || "high") === "off") return;
-    const r = this.dirtRuts[this.rutIdx];
-    this.rutIdx = (this.rutIdx + 1) % this.dirtRuts.length;
-    r.active = true;
-    r.life = 8.5;
-    r.x = x;
-    r.y = y + 0.05;
-    r.z = z;
-    r.yaw = yaw;
   }
 
   _loadGhostForTrack(trackId) {
@@ -2720,60 +2654,7 @@ class RustbeltGame {
       }
     });
 
-    // Update Dust & Spark Particle Pools
     const dummy = new THREE.Object3D();
-    for (let i = 0; i < this.dustParticles.length; i++) {
-      const p = this.dustParticles[i];
-      if (!p.active) {
-        dummy.position.set(0, -100, 0);
-        dummy.scale.setScalar(0.01);
-      } else {
-        p.life -= dt;
-        if (p.life <= 0) {
-          p.active = false;
-          dummy.position.set(0, -100, 0);
-          dummy.scale.setScalar(0.01);
-        } else {
-          p.x += p.vx * dt;
-          p.y += p.vy * dt;
-          p.z += p.vz * dt;
-          dummy.position.set(p.x, p.y, p.z);
-          dummy.scale.setScalar(1 + (0.65 - p.life) * 2.2);
-        }
-      }
-      dummy.updateMatrix();
-      this.dustInst.setMatrixAt(i, dummy.matrix);
-    }
-    this.dustInst.instanceMatrix.needsUpdate = true;
-
-    if (this.sparkInst && this.sparkParticles) {
-      for (let i = 0; i < this.sparkParticles.length; i++) {
-        const s = this.sparkParticles[i];
-        if (!s.active) {
-          dummy.position.set(0, -100, 0);
-          dummy.scale.setScalar(0.01);
-        } else {
-          s.life -= dt;
-          if (s.life <= 0) {
-            s.active = false;
-            dummy.position.set(0, -100, 0);
-            dummy.scale.setScalar(0.01);
-          } else {
-            s.vy -= 18 * dt;
-            s.x += s.vx * dt;
-            s.y += s.vy * dt;
-            s.z += s.vz * dt;
-            dummy.position.set(s.x, s.y, s.z);
-            dummy.rotation.set(s.vx * 0.1, s.vz * 0.1, 0);
-            dummy.scale.setScalar(Math.max(0.25, s.life * 2.4));
-          }
-        }
-        dummy.updateMatrix();
-        this.sparkInst.setMatrixAt(i, dummy.matrix);
-      }
-      dummy.rotation.set(0, 0, 0);
-      this.sparkInst.instanceMatrix.needsUpdate = true;
-    }
 
     // Update Hood Damage Smoke Pool
     if (this.smokeInst && this.smokeParticles) {
@@ -2864,32 +2745,6 @@ class RustbeltGame {
       }
       dummy.rotation.set(0, 0, 0);
       this.skidInst.instanceMatrix.needsUpdate = true;
-    }
-
-    // Update Off-Road Dirt Tire Ruts Pool
-    if (this.rutInst && this.dirtRuts) {
-      for (let i = 0; i < this.dirtRuts.length; i++) {
-        const r = this.dirtRuts[i];
-        if (!r.active) {
-          dummy.position.set(0, -100, 0);
-          dummy.scale.setScalar(0.01);
-        } else {
-          r.life -= dt;
-          if (r.life <= 0) {
-            r.active = false;
-            dummy.position.set(0, -100, 0);
-            dummy.scale.setScalar(0.01);
-          } else {
-            dummy.position.set(r.x, r.y, r.z);
-            dummy.rotation.set(0, r.yaw, 0);
-            dummy.scale.setScalar(1);
-          }
-        }
-        dummy.updateMatrix();
-        this.rutInst.setMatrixAt(i, dummy.matrix);
-      }
-      dummy.rotation.set(0, 0, 0);
-      this.rutInst.instanceMatrix.needsUpdate = true;
     }
 
     // Record & Replay Personal Best Ghost Car
@@ -3319,13 +3174,13 @@ class RustbeltGame {
     // Frame-rate independent tire dust, skid marks, damage smoke & exhaust flames
     const heavySlip =
       Math.abs(vLat) > 3.6 || dm.frontSlide > 0.5 || dm.rearSlide > 0.5 || dm.wheelspin > 0.4 || (!absOn && throttle < 0 && vFwd > 8);
-    if ((!onRoad && Math.abs(vFwd) > 5) || usingNitro || heavySlip) {
+    // Off-road/speed dust comes from vfx.js automatically; add extra puffs for nitro and heavy slip.
+    if (usingNitro || heavySlip) {
       this._dustAccum += dt;
       const emitInterval = usingNitro ? 0.032 : 0.055;
       if (this._dustAccum >= emitInterval) {
         this._dustAccum = 0;
-        const dustCol = usingNitro ? 0x38bdf8 : onRoad ? 0xdbe2ea : 0xd6b084;
-        this._spawnDust(v.x - newFwdX * 1.8, v.y, v.z - newFwdZ * 1.8, dustCol);
+        emitDust(v.x - newFwdX * 1.8, v.y + 0.25, v.z - newFwdZ * 1.8, usingNitro ? 0.9 : 0.7);
       }
       if (usingNitro) {
         this.cameraShake = Math.max(this.cameraShake, 0.06);
@@ -3345,19 +3200,6 @@ class RustbeltGame {
       }
     } else {
       this._skidAccum = 0;
-    }
-
-    if (!onRoad && Math.abs(vFwd) > 7.5 && this.airTime <= 0.05) {
-      this._rutAccum += dt;
-      if (this._rutAccum >= 0.065) {
-        this._rutAccum = 0;
-        const rx = v.x - newFwdX * halfWB;
-        const rz = v.z - newFwdZ * halfWB;
-        this._spawnDirtRut(rx - newRightX * halfTW, v.y, rz - newRightZ * halfTW, v.yaw);
-        this._spawnDirtRut(rx + newRightX * halfTW, v.y, rz + newRightZ * halfTW, v.yaw);
-      }
-    } else {
-      this._rutAccum = 0;
     }
 
     // Hood damage smoke based on chassis HP
