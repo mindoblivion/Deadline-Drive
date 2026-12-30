@@ -1,0 +1,6 @@
+{
+  "name": "Deadline Drive",
+  "description": "3D vehicle scavenging and desert extraction racer where drivers wrench starter rigs, bolt on Tier 3 upgrades, battle rivals, and outrun an electromagnetic storm.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

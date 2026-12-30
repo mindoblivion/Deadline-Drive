@@ -1,0 +1,264 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Driver career profile and garage stats scoped to the authenticated player.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the driver."
+        },
+        "callsign": {
+          "type": "string",
+          "description": "Driver callsign displayed in lobbies and match HUD."
+        },
+        "preferredChassis": {
+          "type": "string",
+          "enum": [
+            "starter_truck",
+            "ranger_raptor",
+            "bronco_raptor",
+            "wrx_rally",
+            "challenger_widebody",
+            "dakar_coupe",
+            "cargo_van",
+            "desert_buggy"
+          ],
+          "description": "Selected chassis badge preference."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total battle royale victories."
+        },
+        "matchesPlayed": {
+          "type": "integer",
+          "description": "Total matches completed."
+        },
+        "bestPlacement": {
+          "type": "integer",
+          "description": "Best finishing rank (1 is victory, 0 if unranked)."
+        },
+        "partsInstalled": {
+          "type": "integer",
+          "description": "Cumulative vehicle parts scavenged and installed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "callsign",
+        "preferredChassis",
+        "wins",
+        "matchesPlayed",
+        "bestPlacement",
+        "partsInstalled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchLobby": {
+      "title": "MatchLobby",
+      "description": "Online cloud battle royale match lobby backfilled with AI scavengers.",
+      "type": "object",
+      "properties": {
+        "hostId": {
+          "type": "string",
+          "description": "Firebase UID of the lobby host."
+        },
+        "hostCallsign": {
+          "type": "string",
+          "description": "Display callsign of the lobby host."
+        },
+        "lobbyName": {
+          "type": "string",
+          "description": "Display name of the match lobby."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "finished"],
+          "description": "Lifecycle status of the match."
+        },
+        "seed": {
+          "type": "integer",
+          "description": "Deterministic world and loot placement seed."
+        },
+        "playerCount": {
+          "type": "integer",
+          "description": "Current number of joined human players."
+        },
+        "maxPlayers": {
+          "type": "integer",
+          "description": "Maximum human players allowed in the lobby (up to 25)."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of joined human UIDs (max 25)."
+        },
+        "stormPhase": {
+          "type": "integer",
+          "description": "Current storm phase index (0..4)."
+        },
+        "winnerId": {
+          "type": "string",
+          "description": "Optional UID or AI tag of match winner."
+        },
+        "winnerCallsign": {
+          "type": "string",
+          "description": "Optional callsign of match winner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when lobby was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest lobby mutation."
+        }
+      },
+      "required": [
+        "hostId",
+        "hostCallsign",
+        "lobbyName",
+        "status",
+        "seed",
+        "playerCount",
+        "maxPlayers",
+        "memberUids",
+        "stormPhase",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LobbyPlayerState": {
+      "title": "LobbyPlayerState",
+      "description": "Real-time vehicle/on-foot state of a human player inside a match lobby.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase UID of the player."
+        },
+        "lobbyId": {
+          "type": "string",
+          "description": "Parent match lobby document ID."
+        },
+        "callsign": {
+          "type": "string",
+          "description": "Player callsign."
+        },
+        "chassisType": {
+          "type": "string",
+          "enum": [
+            "starter_truck",
+            "ranger_raptor",
+            "bronco_raptor",
+            "wrx_rally",
+            "challenger_widebody",
+            "dakar_coupe",
+            "cargo_van",
+            "desert_buggy"
+          ],
+          "description": "Current vehicle chassis driven by the player."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized list of lobby member UIDs for flat list authorization."
+        },
+        "x": {
+          "type": "number",
+          "description": "World X coordinate."
+        },
+        "y": {
+          "type": "number",
+          "description": "World Y coordinate."
+        },
+        "z": {
+          "type": "number",
+          "description": "World Z coordinate."
+        },
+        "yaw": {
+          "type": "number",
+          "description": "Heading angle in radians."
+        },
+        "speed": {
+          "type": "number",
+          "description": "Current forward speed in m/s."
+        },
+        "health": {
+          "type": "integer",
+          "description": "Vehicle or player integrity (0..100)."
+        },
+        "partsLevel": {
+          "type": "integer",
+          "description": "Installed mechanical upgrade score."
+        },
+        "alive": {
+          "type": "boolean",
+          "description": "Whether the player is still active in the match."
+        },
+        "placement": {
+          "type": "integer",
+          "description": "Final placement rank (0 while active, 1..25 on finish)."
+        },
+        "checkpointsCrossed": {
+          "type": "integer",
+          "description": "Number of sequential highway checkpoints crossed (0..4)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when player joined lobby."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest transform/status update."
+        }
+      },
+      "required": [
+        "userId",
+        "lobbyId",
+        "callsign",
+        "chassisType",
+        "memberUids",
+        "x",
+        "y",
+        "z",
+        "yaw",
+        "speed",
+        "health",
+        "partsLevel",
+        "alive",
+        "placement",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user driver career profile."
+    },
+    "/lobbies/{lobbyId}": {
+      "schema": { "$ref": "#/entities/MatchLobby" },
+      "description": "Cloud multiplayer battle royale lobbies."
+    },
+    "/lobbies/{lobbyId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/LobbyPlayerState" },
+      "description": "Live vehicle and player sync documents inside a lobby."
+    }
+  }
+}

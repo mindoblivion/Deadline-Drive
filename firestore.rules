@@ -1,0 +1,253 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidChassis(chassis) {
+      return chassis in [
+        'starter_truck',
+        'ranger_raptor',
+        'bronco_raptor',
+        'wrx_rally',
+        'challenger_widebody',
+        'dakar_coupe',
+        'cargo_van',
+        'desert_buggy'
+      ];
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.callsign is string && data.callsign.size() >= 2 && data.callsign.size() <= 24 &&
+             data.preferredChassis is string && isValidChassis(data.preferredChassis) &&
+             data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+             data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000 &&
+             data.bestPlacement is int && data.bestPlacement >= 0 && data.bestPlacement <= 25 &&
+             data.partsInstalled is int && data.partsInstalled >= 0 && data.partsInstalled <= 1000000 &&
+             (!('scrapCredits' in data) || (data.scrapCredits is int && data.scrapCredits >= 0 && data.scrapCredits <= 1000000)) &&
+             (!('unlockedVehiclesCsv' in data) || (data.unlockedVehiclesCsv is string && data.unlockedVehiclesCsv.size() <= 400)) &&
+             (!('selectedLivery' in data) || (data.selectedLivery is string && data.selectedLivery.size() <= 32)) &&
+             (!('selectedRimStyle' in data) || (data.selectedRimStyle is string && data.selectedRimStyle.size() <= 32)) &&
+             (!('selectedDecal' in data) || (data.selectedDecal is string && data.selectedDecal.size() <= 32)) &&
+             (!('tuningPreset' in data) || (data.tuningPreset is string && data.tuningPreset.size() <= 32)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMatchLobby(data) {
+      return data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128 &&
+             data.hostCallsign is string && data.hostCallsign.size() >= 2 && data.hostCallsign.size() <= 24 &&
+             data.lobbyName is string && data.lobbyName.size() >= 3 && data.lobbyName.size() <= 40 &&
+             data.status in ['waiting', 'active', 'finished'] &&
+             data.seed is int && data.seed >= 1 && data.seed <= 999999999 &&
+             data.playerCount is int && data.playerCount >= 1 && data.playerCount <= 25 &&
+             data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 25 &&
+             data.playerCount <= data.maxPlayers &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.memberUids[0] is string &&
+             data.stormPhase is int && data.stormPhase >= 0 && data.stormPhase <= 4 &&
+             (!('winnerId' in data) || (data.winnerId is string && data.winnerId.size() >= 1 && data.winnerId.size() <= 128)) &&
+             (!('winnerCallsign' in data) || (data.winnerCallsign is string && data.winnerCallsign.size() >= 1 && data.winnerCallsign.size() <= 24)) &&
+             (!('matchStartAt' in data) || (data.matchStartAt is timestamp && data.matchStartAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLobbyPlayerState(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.lobbyId is string && isValidId(data.lobbyId) &&
+             data.callsign is string && data.callsign.size() >= 2 && data.callsign.size() <= 24 &&
+             data.chassisType is string && isValidChassis(data.chassisType) &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 25 &&
+             data.memberUids[0] is string &&
+             data.x is number && data.x >= -2350 && data.x <= 2350 &&
+             data.y is number && data.y >= -100 && data.y <= 300 &&
+             data.z is number && data.z >= -2350 && data.z <= 2350 &&
+             data.yaw is number && data.yaw >= -100 && data.yaw <= 100 &&
+             data.speed is number && data.speed >= -150 && data.speed <= 250 &&
+             data.health is int && data.health >= 0 && data.health <= 100 &&
+             data.partsLevel is int && data.partsLevel >= 0 && data.partsLevel <= 50 &&
+             data.alive is bool &&
+             data.placement is int && data.placement >= 0 && data.placement <= 25 &&
+             (!('checkpointsCrossed' in data) || (data.checkpointsCrossed is int && data.checkpointsCrossed >= 0 && data.checkpointsCrossed <= 4)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'callsign', 'preferredChassis', 'wins', 'matchesPlayed', 'bestPlacement', 'partsInstalled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'callsign', 'preferredChassis', 'wins', 'matchesPlayed', 'bestPlacement', 'partsInstalled', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'callsign', 'preferredChassis', 'wins', 'matchesPlayed', 'bestPlacement',
+                         'partsInstalled', 'scrapCredits', 'unlockedVehiclesCsv', 'selectedLivery',
+                         'selectedRimStyle', 'selectedDecal', 'tuningPreset', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /lobbies/{lobbyId} {
+      allow get: if isSignedIn() && isValidId(lobbyId) && (
+        existing().status == 'waiting' ||
+        request.auth.uid in existing().memberUids ||
+        existing().hostId == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        resource.data.status == 'waiting' ||
+        request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(lobbyId) &&
+                       incoming().hostId == request.auth.uid &&
+                       incoming().status == 'waiting' &&
+                       incoming().playerCount == 1 &&
+                       incoming().stormPhase == 0 &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().keys().hasAll(['hostId', 'hostCallsign', 'lobbyName', 'status', 'seed', 'playerCount', 'maxPlayers', 'memberUids', 'stormPhase', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['hostId', 'hostCallsign', 'lobbyName', 'status', 'seed', 'playerCount', 'maxPlayers', 'memberUids', 'stormPhase', 'createdAt', 'updatedAt']) &&
+                       isValidMatchLobby(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(lobbyId) &&
+                       isValidMatchLobby(incoming()) &&
+                       existing().status != 'finished' &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().seed == existing().seed &&
+                       incoming().maxPlayers == existing().maxPlayers &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Join waiting lobby
+                         (
+                           existing().status == 'waiting' &&
+                           incoming().status == 'waiting' &&
+                           !(request.auth.uid in existing().memberUids) &&
+                           (request.auth.uid in incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().playerCount == existing().playerCount + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playerCount', 'updatedAt'])
+                         ) ||
+                         // Action 2: Leave waiting lobby (non-host)
+                         (
+                           existing().status == 'waiting' &&
+                           incoming().status == 'waiting' &&
+                           request.auth.uid != existing().hostId &&
+                           (request.auth.uid in existing().memberUids) &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           incoming().playerCount == existing().playerCount - 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playerCount', 'updatedAt'])
+                         ) ||
+                         // Action 3: Host starts the match
+                         (
+                           existing().hostId == request.auth.uid &&
+                           existing().status == 'waiting' &&
+                           incoming().status == 'active' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchStartAt', 'updatedAt'])
+                         ) ||
+                         // Action 4: Host advances storm phase during active match
+                         (
+                           existing().hostId == request.auth.uid &&
+                           existing().status == 'active' &&
+                           incoming().status == 'active' &&
+                           incoming().stormPhase >= existing().stormPhase &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['stormPhase', 'updatedAt'])
+                         ) ||
+                         // Action 5: Member or host finishes active match
+                         (
+                           (request.auth.uid in existing().memberUids || existing().hostId == request.auth.uid) &&
+                           existing().status == 'active' &&
+                           incoming().status == 'finished' &&
+                           ('winnerId' in incoming()) &&
+                           ('winnerCallsign' in incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerId', 'winnerCallsign', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(lobbyId) &&
+                       existing().hostId == request.auth.uid &&
+                       existing().status == 'waiting';
+
+      match /players/{playerId} {
+        allow get: if isSignedIn() &&
+                      isValidId(lobbyId) &&
+                      isValidId(playerId) &&
+                      (request.auth.uid == playerId || request.auth.uid in existing().memberUids);
+
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(lobbyId) &&
+                         isValidId(playerId) &&
+                         playerId == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().lobbyId == lobbyId &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().keys().hasAll(['userId', 'lobbyId', 'callsign', 'chassisType', 'memberUids', 'x', 'y', 'z', 'yaw', 'speed', 'health', 'partsLevel', 'alive', 'placement', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'lobbyId', 'callsign', 'chassisType', 'memberUids', 'x', 'y', 'z', 'yaw', 'speed', 'health', 'partsLevel', 'alive', 'placement', 'createdAt', 'updatedAt']) &&
+                         isValidLobbyPlayerState(incoming()) &&
+                         existsAfter(/databases/$(database)/documents/lobbies/$(lobbyId)) &&
+                         (request.auth.uid in getAfter(/databases/$(database)/documents/lobbies/$(lobbyId)).data.memberUids);
+
+        allow update: if isSignedIn() &&
+                         isValidId(lobbyId) &&
+                         isValidId(playerId) &&
+                         isValidLobbyPlayerState(incoming()) &&
+                         playerId == request.auth.uid &&
+                         incoming().userId == existing().userId &&
+                         incoming().lobbyId == existing().lobbyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'callsign', 'chassisType', 'memberUids', 'x', 'y', 'z', 'yaw',
+                           'speed', 'health', 'partsLevel', 'alive', 'placement', 'checkpointsCrossed', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(lobbyId) &&
+                         isValidId(playerId) &&
+                         playerId == request.auth.uid;
+      }
+    }
+  }
+}

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Deadline Drive 3D</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="game-root">
+    <canvas id="gl-canvas"></canvas>
+
+    <!-- Touch look area (behind interactive HUD buttons) -->
+    <div id="look-pad" aria-label="Camera look area"></div>
+
+    <!-- Top HUD: Objective Tracker, Storm Banner, and Radar Minimap -->
+    <header id="top-hud">
+      <div class="hud-left-stack">
+        <div id="objective-card" class="hud-panel">
+          <div class="panel-label">OBJECTIVE</div>
+          <div id="objective-text" class="panel-value">Assemble 4 starter parts in the garage</div>
+          <div id="objective-sub" class="panel-sub">Walk to glowing bays &amp; tap Pick Up</div>
+          <div id="starter-checklist" class="starter-checklist">
+            <span id="chk-battery" class="chk-pill chk-u02">BAT U-02</span>
+            <span id="chk-ignition" class="chk-pill chk-u03">ENG U-03</span>
+            <span id="chk-wheels" class="chk-pill chk-u01">WHL U-01</span>
+            <span id="chk-fuel" class="chk-pill chk-u05">FUEL U-05</span>
+          </div>
+        </div>
+        <div id="storm-pill" class="hud-panel storm-pill">
+          <span id="storm-phase-label" class="badge-amber">PREPARE</span>
+          <span id="storm-timer" class="mono">01:15</span>
+          <span id="race-pos-badge" class="badge-emerald mono">POS 25/25</span>
+          <span id="cp-badge" class="mono cp-badge">CP 0/4</span>
+          <span id="alive-counter" class="mono">25 RACING</span>
+        </div>
+        <div id="weather-pill" class="hud-panel mono weather-pill">02:15 PM • TEXAS SUN</div>
+        <div id="nav-waypoint-pill" class="hud-panel mono waypoint-pill hidden">&#8594; 1,060m WINNER'S CIRCLE</div>
+        <div id="race-progress-track" class="race-progress-track hidden"><div id="race-progress-fill" class="race-progress-fill" style="width: 0%"></div></div>
+        <div id="fps-badge" class="hud-panel mono hidden">60 FPS</div>
+      </div>
+
+      <div class="hud-right-stack">
+        <div id="minimap-wrap" class="hud-panel">
+          <canvas id="minimap-canvas" width="144" height="144"></canvas>
+          <div id="zone-dist" class="mono zone-dist">SAFE</div>
+        </div>
+        <div class="top-actions-row">
+          <button id="btn-menu" class="icon-btn menu-btn" type="button" aria-label="Open settings menu">MENU</button>
+          <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle sound">SFX ON</button>
+          <button id="btn-leave" class="icon-btn danger-btn" type="button" aria-label="Leave match">LOBBY</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Storm Damage / Status Toast -->
+    <div id="alert-banner" class="alert-banner hidden">STORM INBOUND — MOVE TO SAFE ZONE</div>
+    <div id="countdown-overlay" class="countdown-overlay hidden">3</div>
+    <div id="onboarding-pill" class="hud-panel onboarding-pill hidden">
+      <span id="onboarding-text" class="onboarding-text">STEP 1/3 • Grab 4 starter parts &amp; snap them onto your Hauler</span>
+      <button id="btn-skip-onboarding" class="icon-btn onboarding-skip-btn" type="button">SKIP</button>
+    </div>
+
+    <!-- Vehicle Telemetry Strip (Visible when driving or inspecting car) -->
+    <section id="vehicle-hud" class="hud-panel hidden">
+      <div class="veh-header">
+        <span id="veh-name" class="veh-title">1994 RUSTBELT HAULER</span>
+        <span id="draft-badge" class="badge-amber hidden">DRAFT</span>
+        <span id="veh-layout" class="badge-steel">4WD LADDER</span>
+      </div>
+      <div class="telemetry-grid">
+        <div class="stat-col">
+          <div class="speed-gear-row">
+            <span id="speed-readout" class="mono stat-big">0 <small>MPH</small></span>
+            <span id="gear-readout" class="mono gear-badge">1</span>
+          </div>
+          <div class="rpm-track"><div id="rpm-bar" class="rpm-fill" style="width: 15%"></div></div>
+          <div id="assist-badges" class="assist-badges mono">ABS • TCS • STM</div>
+        </div>
+        <div class="stat-col bars-col">
+          <div class="bar-row">
+            <span class="bar-lbl">CHASSIS</span>
+            <div class="bar-track"><div id="hp-bar" class="bar-fill hp-fill" style="width: 100%"></div></div>
+          </div>
+          <div class="bar-row">
+            <span class="bar-lbl">FUEL</span>
+            <div class="bar-track"><div id="fuel-bar" class="bar-fill fuel-fill" style="width: 0%"></div></div>
+          </div>
+          <div class="bar-row">
+            <span class="bar-lbl">NITRO</span>
+            <div class="bar-track"><div id="nitro-bar" class="bar-fill nitro-fill" style="width: 100%"></div></div>
+          </div>
+          <div class="bar-row">
+            <span class="bar-lbl">BAT</span>
+            <div class="bar-track"><div id="battery-bar" class="bar-fill bat-fill" style="width: 100%"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Attached Socket Inspector (Hold to Detach -> drops part beside car) -->
+    <section id="socket-card" class="hud-panel part-card hidden">
+      <div class="part-card-head">
+        <span id="sock-type-badge" class="badge-amber">U-01_Wheel</span>
+        <span id="sock-tier-badge" class="badge-steel">TIER 1</span>
+      </div>
+      <div id="sock-title" class="part-title">Scrap Steelie Wheel</div>
+      <div id="sock-meta" class="part-delta mono">COND 95% • 22 KG</div>
+      <div id="sock-desc" class="part-desc">Universal fit across all 8 vehicles. Hold Detach to drop beside car.</div>
+      <div class="part-actions">
+        <button id="btn-hold-detach" class="action-btn detach-btn" type="button">
+          <span id="detach-progress-fill" class="detach-progress-fill"></span>
+          <span id="detach-btn-label" class="detach-btn-label">HOLD TO DETACH</span>
+        </button>
+        <button id="btn-close-socket" class="action-btn ghost-btn" type="button">CLOSE</button>
+      </div>
+    </section>
+
+    <!-- Hybrid Garage Assembly & Carried Part Card -->
+    <section id="part-card" class="hud-panel part-card hidden">
+      <div class="part-card-head">
+        <span id="part-tier-badge" class="badge-amber">STARTER</span>
+        <span id="part-slot-badge" class="badge-steel">ENGINE BAY</span>
+      </div>
+      <div id="part-title" class="part-title">12V Starter Battery</div>
+      <div id="part-desc" class="part-desc">Supplies cranking amps to ignite the starter motor.</div>
+      <div id="part-delta" class="part-delta mono">+IGNITION POWER</div>
+      <div class="part-actions">
+        <button id="btn-install-part" class="action-btn primary-btn" type="button">INSTALL ON CAR</button>
+        <button id="btn-drop-part" class="action-btn ghost-btn" type="button">DROP</button>
+      </div>
+    </section>
+
+    <!-- Nearby Prompt Pill (Pick up part / Enter Hero Vehicle / Enter Driver Seat) -->
+    <div id="interact-wrap" class="interact-wrap hidden">
+      <button id="btn-interact" class="interact-btn" type="button">
+        <span id="interact-label">PICK UP BATTERY</span>
+        <span id="interact-sub" class="interact-sub">Tap to scavenge</span>
+      </button>
+    </div>
+
+    <!-- ON-FOOT CONTROLS -->
+    <div id="onfoot-controls" class="controls-layer">
+      <div id="joystick-zone" class="joystick-zone" aria-label="Movement thumbstick">
+        <div id="joystick-base" class="joystick-base">
+          <div id="joystick-knob" class="joystick-knob"></div>
+        </div>
+        <div class="control-hint">MOVE</div>
+      </div>
+
+      <div class="right-foot-actions">
+        <button id="btn-inspect-car" class="action-pill secondary-pill hidden" type="button">CAR SPECS</button>
+        <button id="btn-enter-car" class="action-pill primary-pill hidden" type="button">DRIVE CAR</button>
+      </div>
+    </div>
+
+    <!-- DRIVING CONTROLS (Left/Right Steer + Gas/Brake/Nitro/Exit) -->
+    <div id="driving-controls" class="controls-layer hidden">
+      <div class="steer-wrap">
+        <div class="steer-tools-row">
+          <button id="btn-steer-layout" class="mini-action-btn steer-mode-btn" type="button" aria-label="Switch steering layout">SLIDER</button>
+          <button id="btn-look-back" class="mini-action-btn lookback-btn" type="button" aria-label="Hold to look behind">REAR</button>
+        </div>
+        <div id="steer-buttons-cluster" class="steer-cluster">
+          <button id="btn-steer-left" class="steer-btn" type="button" aria-label="Steer left">&#9664;</button>
+          <button id="btn-steer-right" class="steer-btn" type="button" aria-label="Steer right">&#9654;</button>
+        </div>
+        <div id="steer-slider-cluster" class="steer-slider hidden" aria-label="Drag to steer">
+          <div class="steer-slider-track"></div>
+          <div id="steer-slider-thumb" class="steer-slider-thumb"></div>
+        </div>
+      </div>
+
+      <div class="pedal-cluster">
+        <div class="pedal-top-row">
+          <button id="btn-headlights" class="mini-action-btn lights-btn" type="button" aria-label="Long press to toggle headlights">LIGHTS</button>
+          <button id="btn-exit-car" class="mini-action-btn" type="button">EXIT</button>
+          <button id="btn-nitro" class="mini-action-btn nitro-btn" type="button">NITRO</button>
+        </div>
+        <div class="pedal-bottom-row">
+          <button id="btn-brake" class="pedal-btn brake-btn" type="button">BRAKE<br /><small>REV</small></button>
+          <button id="btn-gas" class="pedal-btn gas-btn" type="button">GAS</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Vehicle Mechanical Spec Sheet Modal -->
+    <div id="spec-modal" class="modal-backdrop hidden">
+      <div class="modal-card hud-panel">
+        <div class="modal-header">
+          <div>
+            <div class="panel-label">MECHANICAL BLUEPRINT</div>
+            <div id="spec-veh-name" class="part-title">1994 Rustbelt Hauler</div>
+          </div>
+          <button id="btn-close-spec" class="icon-btn" type="button">CLOSE</button>
+        </div>
+        <div id="spec-engineering-notes" class="spec-notes"></div>
+        <div id="spec-slots-list" class="spec-slots-list"></div>
+      </div>
+    </div>
+
+    <!-- Match End / Winner's Circle Extraction Overlay -->
+    <div id="end-modal" class="modal-backdrop hidden">
+      <div class="modal-card hud-panel end-card">
+        <div id="end-badge" class="badge-amber">RACE COMPLETE</div>
+        <div id="end-title" class="end-title">EXTRACTED FIRST!</div>
+        <div id="end-subtitle" class="part-desc">You beat every rival to the Winner's Circle rescue chopper.</div>
+        <div class="end-stats-grid">
+          <div class="end-stat">
+            <span class="stat-lbl">FINISH</span>
+            <span id="end-rank" class="mono stat-big">#1</span>
+          </div>
+          <div class="end-stat">
+            <span class="stat-lbl">PARTS FITTED</span>
+            <span id="end-parts" class="mono stat-big">6</span>
+          </div>
+          <div class="end-stat">
+            <span class="stat-lbl">TAKEDOWNS</span>
+            <span id="end-kills" class="mono stat-big">2</span>
+          </div>
+        </div>
+        <div id="end-race-meta" class="end-meta mono">TIME 00:00 • TOP 0 MPH • CP 0/4 • PITS 0</div>
+        <div class="end-actions-row">
+          <button id="btn-rematch" class="action-btn rematch-btn" type="button">REMATCH</button>
+          <button id="btn-return-lobby" class="action-btn primary-btn" type="button">RETURN TO LOBBY</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- WebGL Context Lost Recovery Overlay -->
+    <div id="context-lost-overlay" class="modal-backdrop hidden">
+      <div class="modal-card hud-panel end-card">
+        <div class="badge-amber">GRAPHICS PAUSED</div>
+        <div class="end-title">Restoring 3D View...</div>
+        <div class="part-desc">Your device reclaimed WebGL memory. Hold tight while Deadline Drive rebuilds the frame.</div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/game.js"></script>
+</body>
+</html>

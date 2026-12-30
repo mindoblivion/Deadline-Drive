@@ -1,0 +1,288 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.LobbyPlayerState
+import com.example.data.MatchLobby
+import com.example.data.RustbeltRepository
+import com.example.data.UiState
+import com.example.data.UserProfile
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LobbyViewModel(
+  private val repository: RustbeltRepository,
+  val currentUserId: String,
+  private val defaultDisplayName: String,
+) : ViewModel() {
+
+  private val _activeLobbyId = MutableStateFlow<String?>(null)
+  val activeLobbyId: StateFlow<String?> = _activeLobbyId.asStateFlow()
+
+  private val _actionMessage = MutableStateFlow<String?>(null)
+  val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+  private val _isBusy = MutableStateFlow(false)
+  val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+  private val ensureProfileJob =
+    viewModelScope.launch {
+      val fallbackName = defaultDisplayName.ifBlank { "Driver_${currentUserId.take(4)}" }
+      repository.ensureUserProfile(fallbackName)
+    }
+
+  val profileState: StateFlow<UiState<UserProfile?>> =
+    repository
+      .observeUserProfile(currentUserId)
+      .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+      .catch { error ->
+        val firestoreError =
+          generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, "Error observing user profile", rootError)
+        emit(UiState.Error(rootError.message ?: "Failed to load driver profile"))
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val waitingLobbiesState: StateFlow<UiState<List<MatchLobby>>> =
+    repository
+      .observeWaitingLobbies(currentUserId)
+      .map<List<MatchLobby>, UiState<List<MatchLobby>>> { UiState.Success(it) }
+      .catch { error ->
+        val firestoreError =
+          generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, "Error observing waiting lobbies", rootError)
+        emit(UiState.Error(rootError.message ?: "Failed to load cloud lobbies"))
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
+  val currentLobby: StateFlow<MatchLobby?> =
+    _activeLobbyId
+      .flatMapLatest { lobbyId ->
+        if (lobbyId == null) flowOf(null)
+        else
+          repository.observeLobby(lobbyId, currentUserId).catch { error ->
+            val firestoreError =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing lobby $lobbyId", firestoreError ?: error)
+            emit(null)
+          }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = null,
+      )
+
+  val lobbyPlayers: StateFlow<List<LobbyPlayerState>> =
+    _activeLobbyId
+      .flatMapLatest { lobbyId ->
+        if (lobbyId == null) flowOf(emptyList())
+        else
+          repository.observeLobbyPlayers(lobbyId, currentUserId).catch { error ->
+            val firestoreError =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing players for $lobbyId", firestoreError ?: error)
+            emit(emptyList())
+          }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList(),
+      )
+
+  fun clearMessage() {
+    _actionMessage.value = null
+  }
+
+  fun updateDriverPreferences(callsign: String, chassisId: String) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      ensureProfileJob.join()
+      val res = repository.updateProfilePreferences(callsign, chassisId)
+      _isBusy.value = false
+      res.onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to save garage profile" }
+      res.onSuccess { _actionMessage.value = "Garage profile saved" }
+    }
+  }
+
+  fun hostLobby(lobbyName: String, autoStartSolo: Boolean) {
+    val callsign =
+      (profileState.value as? UiState.Success)?.data?.callsign
+        ?: defaultDisplayName.ifBlank { "Driver" }
+    viewModelScope.launch {
+      _isBusy.value = true
+      lastSyncedStormPhase = -1L
+      val result = repository.createLobbyAndJoin(lobbyName, callsign, autoStartSolo)
+      _isBusy.value = false
+      result.onSuccess { newId -> _activeLobbyId.value = newId }
+      result.onFailure { _actionMessage.value = it.localizedMessage ?: "Could not create lobby" }
+    }
+  }
+
+  fun joinLobby(lobbyId: String) {
+    val callsign =
+      (profileState.value as? UiState.Success)?.data?.callsign
+        ?: defaultDisplayName.ifBlank { "Driver" }
+    viewModelScope.launch {
+      _isBusy.value = true
+      lastSyncedStormPhase = -1L
+      val result = repository.joinLobby(lobbyId, callsign)
+      _isBusy.value = false
+      result.onSuccess { _activeLobbyId.value = lobbyId }
+      result.onFailure { _actionMessage.value = it.localizedMessage ?: "Could not join lobby" }
+    }
+  }
+
+  fun startCurrentLobby() {
+    val lobbyId = _activeLobbyId.value ?: return
+    viewModelScope.launch {
+      _isBusy.value = true
+      val result = repository.startMatch(lobbyId)
+      _isBusy.value = false
+      result.onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to start match" }
+    }
+  }
+
+  fun leaveCurrentLobby() {
+    val lobby = currentLobby.value
+    val lobbyId = _activeLobbyId.value
+    _activeLobbyId.value = null
+    lastSyncedStormPhase = -1L
+    if (lobbyId != null && lobby != null && lobby.status == "waiting") {
+      viewModelScope.launch {
+        repository.leaveWaitingLobby(lobbyId, isHost = lobby.hostId == currentUserId)
+      }
+    }
+  }
+
+  fun pushWebPlayerState(rawJson: String) {
+    val lobby = currentLobby.value ?: return
+    if (lobby.status != "active" && lobby.status != "finished") return
+    try {
+      val obj = JSONObject(rawJson)
+      val stormPhase = obj.optLong("stormPhase", 0L).coerceIn(0L, 4L)
+      val shouldSyncStorm =
+        lobby.hostId == currentUserId &&
+          lobby.status == "active" &&
+          stormPhase > lastSyncedStormPhase
+      if (shouldSyncStorm) {
+        lastSyncedStormPhase = stormPhase
+      }
+      viewModelScope.launch {
+        val syncRes =
+          repository.syncPlayerTransform(
+            lobbyId = lobby.id,
+            memberUids = lobby.memberUids,
+            chassisType = obj.optString("chassisType", "starter_truck"),
+            x = obj.optDouble("x", 0.0),
+            y = obj.optDouble("y", 0.0),
+            z = obj.optDouble("z", 0.0),
+            yaw = obj.optDouble("yaw", 0.0),
+            speed = obj.optDouble("speed", 0.0),
+            health = obj.optLong("health", 100L),
+            partsLevel = obj.optLong("partsLevel", 0L),
+            alive = obj.optBoolean("alive", true),
+            placement = obj.optLong("placement", 0L),
+            isHost = lobby.hostId == currentUserId,
+            stormPhase = stormPhase,
+            checkpointsCrossed = obj.optLong("checkpointsCrossed", 0L),
+            syncStormPhase = shouldSyncStorm,
+          )
+        if (shouldSyncStorm && syncRes.isFailure) {
+          lastSyncedStormPhase = minOf(lastSyncedStormPhase, stormPhase - 1L)
+        }
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Malformed JS transform payload: ${e.message}")
+    }
+  }
+
+  private var lastSyncedStormPhase: Long = -1L
+  private var lastSyncedGarageKey: String = ""
+
+  fun syncGarage(settings: com.example.data.GameSettings) {
+    val key =
+      "${settings.scrapCredits}|${settings.unlockedVehiclesCsv}|${settings.selectedLivery}|${settings.selectedRimStyle}|${settings.selectedDecal}|${settings.tuningPreset}"
+    if (key == lastSyncedGarageKey) return
+    viewModelScope.launch {
+      ensureProfileJob.join()
+      val res = repository.syncGarageProgression(settings)
+      if (res.isSuccess) {
+        lastSyncedGarageKey = key
+      }
+    }
+  }
+
+  fun handleMatchEnded(rawJson: String) {
+    val lobby = currentLobby.value ?: return
+    try {
+      val obj = JSONObject(rawJson)
+      val victory = obj.optBoolean("victory", false)
+      val placement = obj.optInt("placement", 25)
+      val partsInstalled = obj.optInt("partsInstalled", 0)
+      val callsign =
+        (profileState.value as? UiState.Success)?.data?.callsign
+          ?: defaultDisplayName.ifBlank { "Driver" }
+
+      viewModelScope.launch {
+        ensureProfileJob.join()
+        repository.recordMatchStats(
+          victory = victory,
+          placement = placement,
+          partsInstalled = partsInstalled,
+        )
+        if (victory) {
+          repository.finishLobbyMatch(
+            lobbyId = lobby.id,
+            winnerId = currentUserId,
+            winnerCallsign = callsign,
+          )
+        }
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Malformed match end payload: ${e.message}")
+    }
+  }
+
+  private companion object {
+    const val TAG = "LobbyVM"
+    const val STOP_TIMEOUT_MILLIS = 5000L
+  }
+}
