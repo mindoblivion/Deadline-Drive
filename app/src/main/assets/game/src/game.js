@@ -1,3 +1,4 @@
+import "./bootTelemetry.js"; // must stay first: forwards JS errors during module evaluation
 import * as THREE from "../vendor/three.module.min.js";
 import { SoundEngine } from "./audio.js";
 import { canAttachToSocket, createPartInstance, PART_CATALOG, PART_SLOTS, UNIVERSAL_SOCKETS } from "./parts.js";
@@ -20,6 +21,18 @@ import {
   createDrivingState,
   stepDriving as stepDrivingModel,
 } from "./drivingModel.js";
+import { PerfMonitor } from "./perfMonitor.js";
+import { clampSettingsToQualityLevel } from "./perfMath.js";
+import { FunnelTracker } from "./telemetry.js";
+import {
+  createRemoteTrack,
+  createSendGate,
+  isTrackStale,
+  pushSnapshotSmooth,
+  sampleAt,
+  smoothVisual,
+  stepSendGate,
+} from "./netSync.js";
 
 const DEFAULT_SETTINGS = {
   steeringMode: "normal", // "assisted" | "normal" | "simulation"
@@ -39,6 +52,8 @@ const DEFAULT_SETTINGS = {
   particleQuality: "high",
   targetFps: 60,
   showFpsCounter: false,
+  perfOverlay: false, // dev overlay (also toggled by 5 taps on the storm/status pill)
+  adaptiveQuality: true, // step quality down on sustained < 28 FPS
   masterVolume: 0.85,
   engineVolume: 0.8,
   sfxVolume: 0.9,
@@ -188,9 +203,57 @@ class RustbeltGame {
     this.remotePlayers = new Map(); // uid -> { rig, targetX, targetY, targetZ, targetYaw, x, y, z, yaw, chassisType, alive, callsign }
     this.flyAnims = [];
 
+    // Telemetry: funnel analytics + perf monitor (see telemetry.js / perfMonitor.js)
+    this.funnel = new FunnelTracker();
+    this.perf = null;
+    this._qualityLevel = 0;
+
     this._initScene();
     this._bindControls();
+    this._initPerfMonitor();
     this._startLoop();
+  }
+
+  _initPerfMonitor() {
+    this.perf = new PerfMonitor({
+      getRenderer: () => this.renderer,
+      getVehicleCount: () => this._countActiveVehicles(),
+      getContext: () => ({
+        mode: this.mode,
+        track: this.settings.selectedTrack || "highway_sprint",
+        humans: this.matchConfig.humanCount || 1,
+        elapsed_s: Math.round(this.matchElapsed || 0),
+      }),
+      adaptiveEnabled: () => this.settings.adaptiveQuality !== false && this.mode !== "showroom",
+      onQualityStep: (level) => {
+        this._qualityLevel = level;
+        this.applySettings({});
+      },
+    });
+    this.perf.bindTapToggle(document.getElementById("storm-pill"));
+    if (this.settings.perfOverlay || this.perf.overlayVisible) this.perf.setOverlayVisible(true, false);
+  }
+
+  _countActiveVehicles() {
+    let n = this.activeVehicle ? 1 : 0;
+    if (this.aiManager && Array.isArray(this.aiManager.bots)) {
+      for (const b of this.aiManager.bots) if (b.alive && !b.finished) n++;
+    }
+    if (this.remotePlayers) {
+      for (const rp of this.remotePlayers.values()) if (rp.alive !== false) n++;
+    }
+    return n;
+  }
+
+  _funnelElapsed() {
+    return Math.round(this.matchElapsed || 0);
+  }
+
+  /** Called by Kotlin right before it tears the WebView down (exit dialog / back). */
+  notifyLeaving(trigger = "exit_dialog") {
+    if (this.funnel) this.funnel.abandon(trigger, this._funnelElapsed());
+    if (this.perf && !this.matchEnded) this.perf.sendSummary("leave");
+    return true;
   }
 
   _reportDiagnostics(event, detail = "") {
@@ -271,6 +334,7 @@ class RustbeltGame {
       }
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       this._reportDiagnostics("webgl_context_restored");
+      if (this.perf) this.perf.markDiscontinuity();
     };
     this.canvas.addEventListener("webglcontextlost", this._onContextLost, false);
     this.canvas.addEventListener("webglcontextrestored", this._onContextRestored, false);
@@ -293,6 +357,7 @@ class RustbeltGame {
       this.activeVehicle.rig.detachCenterSpotLight();
     }
     this.remotePlayers.clear();
+    this._netSendGate = null;
     if (this.worldGroup) {
       this.scene.remove(this.worldGroup);
       disposeObjectTree(this.worldGroup);
@@ -475,6 +540,10 @@ class RustbeltGame {
 
     this.mode = "on_foot";
     this.matchEnded = false;
+    if (this.funnel) {
+      this.funnel.beginMatch({ track: this.settings.selectedTrack || "highway_sprint", humanCount: this.matchConfig.humanCount || 1, seed });
+    }
+    if (this.perf) this.perf.beginMatch();
     this.partsInstalledCount = 0;
     this.takedowns = 0;
     this.carriedPartId = null;
@@ -577,6 +646,20 @@ class RustbeltGame {
   applySettings(cfg) {
     if (!cfg || typeof cfg !== "object") return;
     this.settings = { ...this.settings, ...cfg };
+    // Debug setting flips the dev overlay only when the setting itself changes, so a 5-tap
+    // toggle (persisted in localStorage) survives routine settings pushes from Kotlin.
+    if (typeof cfg.perfOverlay === "boolean" && cfg.perfOverlay !== Boolean(this._lastPerfOverlaySetting)) {
+      this._lastPerfOverlaySetting = cfg.perfOverlay;
+      if (this.perf) this.perf.setOverlayVisible(cfg.perfOverlay, false);
+    }
+    // Adaptive quality never touches the user's saved settings (Kotlin DataStore); it only
+    // clamps the effective values used by this session's renderer.
+    if (this._qualityLevel) {
+      const eff = clampSettingsToQualityLevel(this.settings, this._qualityLevel);
+      this.settings.pixelRatioCap = eff.pixelRatioCap;
+      this.settings.particleQuality = eff.particleQuality;
+      this.settings.drawDistanceMode = eff.drawDistanceMode;
+    }
 
     const cappedRatio = Math.min(window.devicePixelRatio || 1, Number(this.settings.pixelRatioCap) || 1.35, 1.5);
     if (this.renderer) {
@@ -853,7 +936,14 @@ class RustbeltGame {
   }
 
   setPaused(paused) {
+    const wasPaused = this.paused;
     this.paused = Boolean(paused);
+    if (this.perf && wasPaused !== this.paused) this.perf.setPaused(this.paused);
+    if (this.sound && this.sound.setContextSuspended) this.sound.setContextSuspended(this.paused);
+    if (this.paused && !wasPaused && !this._disposing && this.mode !== "showroom" && this.funnel) {
+      this.funnel.abandon("app_background", this._funnelElapsed());
+      if (this.perf && !this.matchEnded) this.perf.sendSummary("background");
+    }
     if (this.paused) {
       this.sound.updateEngine(false, 0, 0);
       this.sound.updateSurfaceAudio(false, 0, 0, false);
@@ -920,6 +1010,7 @@ class RustbeltGame {
   }
 
   dispose() {
+    this._disposing = true;
     if (this._rafId) {
       cancelAnimationFrame(this._rafId);
       this._rafId = 0;
@@ -959,6 +1050,7 @@ class RustbeltGame {
 
   updateRemotePlayers(playersList) {
     if (!Array.isArray(playersList)) return;
+    const nowMs = performance.now();
     const seen = new Set();
     playersList.forEach((p) => {
       if (!p || !p.userId || p.userId === this.matchConfig.playerUid) return;
@@ -984,8 +1076,11 @@ class RustbeltGame {
           speed: Number(p.speed) || 0,
           wheelSpin: 0,
           alive: p.alive !== false,
+          // netSync snapshot buffer: interpolation ~120 ms behind + dead reckoning
+          track: createRemoteTrack(),
         };
         this.remotePlayers.set(p.userId, entry);
+        pushSnapshotSmooth(entry.track, p, nowMs, nowMs);
       } else {
         if (p.chassisType && p.chassisType !== entry.chassisType) {
           this.worldGroup.remove(entry.rig.root);
@@ -999,8 +1094,13 @@ class RustbeltGame {
         entry.targetY = Number(p.y) || 0;
         entry.targetZ = Number(p.z) || 0;
         entry.targetYaw = Number(p.yaw) || 0;
-        entry.speed = Number(p.speed) || 0;
+        if (p.callsign) entry.callsign = p.callsign;
+        const wasAlive = entry.alive;
         entry.alive = p.alive !== false;
+        if (!entry.track) entry.track = createRemoteTrack();
+        // A revived/respawned player must not interpolate from where they died.
+        if (entry.alive && !wasAlive) entry.track = createRemoteTrack();
+        pushSnapshotSmooth(entry.track, p, nowMs, nowMs);
         entry.rig.root.visible = entry.alive;
       }
     });
@@ -1383,6 +1483,7 @@ class RustbeltGame {
     }
 
     document.getElementById("btn-leave").addEventListener("click", () => {
+      this.notifyLeaving("leave_button");
       if (window.AndroidBridge && window.AndroidBridge.leaveMatch) {
         window.AndroidBridge.leaveMatch();
       }
@@ -1400,6 +1501,7 @@ class RustbeltGame {
       });
     }
     document.getElementById("btn-return-lobby").addEventListener("click", () => {
+      this.notifyLeaving("return_lobby");
       if (window.AndroidBridge && window.AndroidBridge.leaveMatch) {
         window.AndroidBridge.leaveMatch();
       }
@@ -1718,6 +1820,16 @@ class RustbeltGame {
       if (def.socketType === "U-03_Engine") targetVeh.starterChecklist.ignition = true;
       if (def.socketType === "U-01_Wheel") targetVeh.starterChecklist.wheels = true;
       if (def.socketType === "U-05_FuelTank") targetVeh.starterChecklist.fuel = true;
+      const sc = targetVeh.starterChecklist;
+      const slotKey = { "U-02_Battery": "battery", "U-03_Engine": "ignition", "U-01_Wheel": "wheels", "U-05_FuelTank": "fuel" }[def.socketType];
+      if (slotKey && this.funnel) {
+        this.funnel.starterPartInstalled({
+          partId: def.id,
+          slot: slotKey,
+          done: [sc.battery, sc.ignition, sc.wheels, sc.fuel].filter(Boolean).length,
+          elapsedS: this._funnelElapsed(),
+        });
+      }
     }
 
     if (def.fuelRestore) targetVeh.fuel = Math.min(100, targetVeh.fuel + def.fuelRestore);
@@ -1810,6 +1922,7 @@ class RustbeltGame {
     this.mode = "driving";
     this.playerAvatar.visible = false;
     this.cameraYaw = v.yaw;
+    if (this.funnel) this.funnel.firstDriveStarted({ vehicleType: v.type || "starter_truck", elapsedS: this._funnelElapsed() });
     document.getElementById("socket-card")?.classList.add("hidden");
     this.inspectedSocket = null;
     if (this.sound && this.sound.setEngineProfile) {
@@ -2158,6 +2271,7 @@ class RustbeltGame {
         this._step(dt, now * 0.001);
       }
       this.renderer.render(this.scene, this.camera);
+      if (this.perf) this.perf.frame(now);
 
       if (this.settings.showFpsCounter) {
         this._fpsFrames++;
@@ -2458,6 +2572,16 @@ class RustbeltGame {
           av.nitro = Math.min(av.maxNitro, av.nitro + 22);
           this.sound.playPitStopService();
           this._flashAlert(`${cp.label} CLEARED! +22 NITRO`);
+          if (this.funnel) {
+            this.funnel.checkpointReached({
+              index: i,
+              label: cp.label,
+              crossed: this.crossedCheckpoints,
+              total: this.world.checkpoints.length,
+              elapsedS: this._funnelElapsed(),
+              rank: Math.round(this.lastStandings?.rank || 0),
+            });
+          }
           this._updateOnboardingUi();
         }
       }
@@ -2570,20 +2694,21 @@ class RustbeltGame {
       });
     }
 
-    // Update Remote Human Players with velocity dead-reckoning & shortest-angle yaw smoothing
+    // Update Remote Human Players: snapshot interpolation (~120 ms behind), dead-reckoning
+    // extrapolation when updates are late, decaying error correction + snap on large error.
+    const netNowMs = performance.now();
     this.remotePlayers.forEach((rp) => {
       if (!rp.alive) return;
+      const sample = rp.track ? sampleAt(rp.track, netNowMs) : null;
+      if (!sample) return;
+      const vis = smoothVisual(rp.track, sample, dt);
+      rp.x = vis.x;
+      rp.y = vis.y;
+      rp.z = vis.z;
+      rp.yaw = vis.yaw;
+      rp.speed = sample.speed;
+      rp.stale = isTrackStale(rp.track, netNowMs);
       const spd = rp.speed || 0;
-      rp.targetX += Math.sin(rp.targetYaw) * spd * dt;
-      rp.targetZ += Math.cos(rp.targetYaw) * spd * dt;
-      const alpha = Math.min(1, dt * 10);
-      rp.x = THREE.MathUtils.lerp(rp.x, rp.targetX, alpha);
-      rp.y = THREE.MathUtils.lerp(rp.y, rp.targetY, alpha);
-      rp.z = THREE.MathUtils.lerp(rp.z, rp.targetZ, alpha);
-      let dYaw = rp.targetYaw - rp.yaw;
-      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-      rp.yaw += dYaw * alpha;
       rp.rig.root.position.set(rp.x, rp.y, rp.z);
       rp.rig.root.rotation.y = rp.yaw;
       if (rp.rig.wheelMeshes && rp.rig.spec) {
@@ -3474,27 +3599,55 @@ class RustbeltGame {
   }
 
   _syncCloudState(dt) {
-    this.syncAccumulator += dt;
-    if (this.syncAccumulator < 0.22) return;
-    this.syncAccumulator = 0;
-
+    // Adaptive send policy (netSync.js): 0.15 s when fast & near a rival human, up to 1.0 s
+    // when idle / in the garage / nobody near; skips sends while receivers' dead reckoning is
+    // still accurate, with 1 s (moving) / 3 s (idle) keepalives. Payload is quantized.
     if (!window.AndroidBridge || !window.AndroidBridge.sendPlayerState) return;
     const v = this.activeVehicle || this.playerOwnedVehicle;
-    const payload = {
-      x: Number((this.mode === "driving" ? v.x : this.playerPos.x).toFixed(2)),
-      y: Number((this.mode === "driving" ? v.y : this.playerPos.y).toFixed(2)),
-      z: Number((this.mode === "driving" ? v.z : this.playerPos.z).toFixed(2)),
-      yaw: Number((this.mode === "driving" ? v.yaw : this.playerYaw).toFixed(3)),
-      speed: Number((this.mode === "driving" ? v.speed : 0).toFixed(2)),
-      health: Math.max(0, Math.min(100, Math.round((v.hp / v.maxHp) * 100))),
-      chassisType: v.type,
-      partsLevel: this.partsInstalledCount,
-      stormPhase: this.storm.phaseIndex,
-      checkpointsCrossed: Math.min(4, Math.max(0, this.crossedCheckpoints || 0)),
-      placement: Math.max(0, Math.min(25, Math.round(this.lastStandings?.rank || 0))),
-      alive: !this.matchEnded,
-    };
-    window.AndroidBridge.sendPlayerState(JSON.stringify(payload));
+    if (!v) return;
+    const driving = this.mode === "driving";
+    const px = driving ? v.x : this.playerPos.x;
+    const pz = driving ? v.z : this.playerPos.z;
+    const speed = driving ? v.speed : 0;
+
+    let nearestRivalDist = Infinity;
+    this.remotePlayers.forEach((rp) => {
+      if (!rp.alive || rp.stale) return;
+      const d = Math.hypot(rp.x - px, rp.z - pz);
+      if (d < nearestRivalDist) nearestRivalDist = d;
+    });
+    const rank = Math.round(this.lastStandings?.rank || 0);
+    const inGarage =
+      Math.abs(speed) < 1 && Math.hypot(px - STARTER_GARAGE_POS.x, pz - STARTER_GARAGE_POS.z) < 25;
+
+    if (!this._netSendGate) this._netSendGate = createSendGate();
+    const payload = stepSendGate(
+      this._netSendGate,
+      dt,
+      {
+        x: px,
+        y: driving ? v.y : this.playerPos.y,
+        z: pz,
+        yaw: driving ? v.yaw : this.playerYaw,
+        speed,
+        health: Math.max(0, Math.min(100, Math.round((v.hp / v.maxHp) * 100))),
+        chassisType: v.type,
+        partsLevel: this.partsInstalledCount,
+        stormPhase: this.storm.phaseIndex,
+        checkpointsCrossed: Math.min(4, Math.max(0, this.crossedCheckpoints || 0)),
+        placement: Math.max(0, Math.min(25, rank)),
+        alive: !this.matchEnded,
+      },
+      {
+        speed,
+        nearestRivalDist,
+        mode: this.mode,
+        inGarage,
+        matchEnded: this.matchEnded,
+        closeRace: rank > 0 && rank <= 3 && nearestRivalDist < 250,
+      }
+    );
+    if (payload) window.AndroidBridge.sendPlayerState(JSON.stringify(payload));
   }
 
   _finishMatch(victory, placement, reason = "extracted") {
@@ -3505,6 +3658,20 @@ class RustbeltGame {
     this.sound.updateWeatherAudio(0, false);
     if (this.sound.updateChopperAudio) this.sound.updateChopperAudio(false, 9999);
     this._reportDiagnostics("match_summary", reason);
+    if (this.funnel) {
+      this.funnel.matchFinished({
+        victory,
+        placement,
+        reason,
+        elapsed_s: Math.round(this.matchElapsed),
+        checkpoints: this.crossedCheckpoints,
+        parts_installed: this.partsInstalledCount,
+        takedowns: this.takedowns,
+        top_speed_mph: Math.round(this.topSpeedMps * 2.237),
+        pit_stops: this.pitStopsUsed,
+      });
+    }
+    if (this.perf) this.perf.sendSummary("match_end");
 
     const mm = String(Math.floor(this.matchElapsed / 60)).padStart(2, "0");
     const ss = String(Math.floor(this.matchElapsed % 60)).padStart(2, "0");

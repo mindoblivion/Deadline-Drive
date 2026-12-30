@@ -122,6 +122,20 @@ export class SoundEngine {
     }
   }
 
+  /** Suspends/resumes the whole AudioContext (app background, pause). Safe before unlock(). */
+  setContextSuspended(suspended) {
+    if (!this.ctx) return;
+    try {
+      if (suspended && this.ctx.state === "running") {
+        this.ctx.suspend().catch(() => {});
+      } else if (!suspended && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+    } catch {
+      // ignore: some WebViews throw if the context is closing
+    }
+  }
+
   setMuted(muted) {
     this.muted = Boolean(muted);
     if (this.muted && this.ctx) {
