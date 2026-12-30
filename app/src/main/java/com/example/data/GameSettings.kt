@@ -34,6 +34,7 @@ data class GameSettings(
   val particleQuality: String = "high", // "off" | "low" | "high"
   val targetFps: Int = 60, // 30 | 60
   val showFpsCounter: Boolean = false,
+  val perfOverlay: Boolean = false, // QA/dev performance overlay (frame times, draw calls, heap)
 
   // Audio
   val masterVolume: Float = 0.85f,
@@ -144,6 +145,7 @@ data class GameSettings(
       put("particleQuality", particleQuality)
       put("targetFps", targetFps)
       put("showFpsCounter", showFpsCounter)
+      put("perfOverlay", perfOverlay)
       put("masterVolume", masterVolume.toDouble())
       put("engineVolume", engineVolume.toDouble())
       put("sfxVolume", sfxVolume.toDouble())
@@ -183,6 +185,7 @@ class GameSettingsRepository(private val context: Context) {
     val PARTICLES = stringPreferencesKey("particles")
     val TARGET_FPS = intPreferencesKey("target_fps")
     val SHOW_FPS = booleanPreferencesKey("show_fps")
+    val PERF_OVERLAY = booleanPreferencesKey("perf_overlay")
 
     val MASTER_VOL = floatPreferencesKey("master_vol")
     val ENGINE_VOL = floatPreferencesKey("engine_vol")
@@ -233,6 +236,7 @@ class GameSettingsRepository(private val context: Context) {
         particleQuality = prefs[Keys.PARTICLES] ?: "high",
         targetFps = prefs[Keys.TARGET_FPS] ?: 60,
         showFpsCounter = prefs[Keys.SHOW_FPS] ?: false,
+        perfOverlay = prefs[Keys.PERF_OVERLAY] ?: false,
         masterVolume = prefs[Keys.MASTER_VOL] ?: 0.85f,
         engineVolume = prefs[Keys.ENGINE_VOL] ?: 0.80f,
         sfxVolume = prefs[Keys.SFX_VOL] ?: 0.90f,
@@ -281,6 +285,7 @@ class GameSettingsRepository(private val context: Context) {
       prefs[Keys.PARTICLES] = settings.particleQuality
       prefs[Keys.TARGET_FPS] = settings.targetFps
       prefs[Keys.SHOW_FPS] = settings.showFpsCounter
+      prefs[Keys.PERF_OVERLAY] = settings.perfOverlay
       prefs[Keys.MASTER_VOL] = settings.masterVolume
       prefs[Keys.ENGINE_VOL] = settings.engineVolume
       prefs[Keys.SFX_VOL] = settings.sfxVolume
