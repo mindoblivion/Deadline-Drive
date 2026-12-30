@@ -48,9 +48,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.GameSettings
+import com.example.telemetry.DiagnosticsExport
 import com.example.ui.theme.AsphaltSlate
 import com.example.ui.theme.GreaseObsidian
 import com.example.ui.theme.OxidizedRust
@@ -385,6 +387,15 @@ fun SettingsScreen(
                   onCheckedChange = { onUpdateSettings(settings.copy(showFpsCounter = it)) },
                 )
               }
+              item {
+                ToggleSettingCard(
+                  title = "Dev Performance Overlay",
+                  subtitle = "QA: frame-time p95/p99, long frames, draw calls, heap & vehicle count. Also toggled by tapping the race status pill 5 times.",
+                  checked = settings.perfOverlay,
+                  onCheckedChange = { onUpdateSettings(settings.copy(perfOverlay = it)) },
+                )
+              }
+              item { CopyDiagnosticsCard() }
             }
 
             2 -> {
@@ -592,6 +603,34 @@ fun SettingsScreen(
             Text("SAVE & RETURN", style = MaterialTheme.typography.labelLarge)
           }
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun CopyDiagnosticsCard() {
+  val context = LocalContext.current
+  var copiedChars by remember { mutableIntStateOf(-1) }
+  Card(
+    colors = CardDefaults.cardColors(containerColor = AsphaltSlate),
+    shape = RoundedCornerShape(16.dp),
+  ) {
+    Column(modifier = Modifier.padding(14.dp)) {
+      Text("Copy Diagnostics", style = MaterialTheme.typography.titleMedium)
+      Spacer(modifier = Modifier.height(2.dp))
+      Text(
+        if (copiedChars >= 0) "Copied ${copiedChars} characters. Paste into your QA report."
+        else "Copies device info plus the last 500 telemetry events, perf summaries and JS errors for QA reports.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Spacer(modifier = Modifier.height(8.dp))
+      OutlinedButton(
+        onClick = { copiedChars = DiagnosticsExport.copyToClipboard(context) },
+        modifier = Modifier.testTag("settings_copy_diagnostics"),
+      ) {
+        Text("COPY DIAGNOSTICS")
       }
     }
   }
