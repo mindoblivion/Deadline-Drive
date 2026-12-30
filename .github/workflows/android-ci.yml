@@ -87,7 +87,16 @@ jobs:
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+          # All three secrets or none: a partial set would silently fall back to the throwaway key.
+          n=0
+          [ -n "$RELEASE_KEYSTORE_BASE64" ] && n=$((n+1)) || echo "missing secret: RELEASE_KEYSTORE_BASE64"
+          [ -n "$SECRET_STORE_PASSWORD" ] && n=$((n+1)) || echo "missing secret: STORE_PASSWORD"
+          [ -n "$SECRET_KEY_PASSWORD" ] && n=$((n+1)) || echo "missing secret: KEY_PASSWORD"
+          if [ "$n" -ne 0 ] && [ "$n" -ne 3 ]; then
+            echo "::error::Release signing secrets are partially set ($n/3). Set all three or none."
+            exit 1
+          fi
+          if [ "$n" -eq 3 ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload-key.jks"
             {
               echo "KEYSTORE_PATH=$RUNNER_TEMP/upload-key.jks"
