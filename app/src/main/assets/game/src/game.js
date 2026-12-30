@@ -15,6 +15,12 @@ import {
 import { AiScavengerManager, StormController } from "./storm.js";
 import { DynamicSkyWeather } from "./skyWeather.js";
 import { computeScaledGridConfig, computeTuningModifiers } from "./raceMath.js";
+import {
+  assistLevelFromSteeringMode,
+  createDrivingInputs,
+  createDrivingState,
+  stepDriving as stepDrivingModel,
+} from "./drivingModel.js";
 import { PerfMonitor } from "./perfMonitor.js";
 import { clampSettingsToQualityLevel } from "./perfMath.js";
 import { FunnelTracker } from "./telemetry.js";
@@ -1226,6 +1232,7 @@ class RustbeltGame {
     bindHoldBtn("btn-gas", "gas");
     bindHoldBtn("btn-brake", "brake");
     bindHoldBtn("btn-nitro", "nitro");
+    if (document.getElementById("btn-handbrake")) bindHoldBtn("btn-handbrake", "handbrake");
 
     // Steering layout toggle: Buttons -> Analog Drag Slider -> Tilt / Gyro -> Buttons
     const layoutBtn = document.getElementById("btn-steer-layout");
@@ -3132,25 +3139,19 @@ class RustbeltGame {
     const onRoad = isOnRoad(v.x, v.z);
     const weatherGrip = this.skyWeather ? this.skyWeather.getRoadGripMultiplier() : 1.0;
     const baseOffroad = THREE.MathUtils.clamp(spec.offroadRetention + mods.offroadGrip + tune.offroadBonus, 0.45, 1.0);
-    const surfaceGrip = onRoad
-      ? 1.05 * weatherGrip
-      : baseOffroad * (0.94 + weatherGrip * 0.06);
 
     const wheelState = v.rig.getMissingWheelTilt
       ? v.rig.getMissingWheelTilt()
       : { missingCount: 0, pitchOffset: 0, rollOffset: 0, steerPull: 0, speedMult: 1 };
 
-    const maxSpeed =
-      (spec.baseMaxSpeed + mods.maxSpeedBonus + tune.maxSpeedDelta + (usingNitro ? 10.5 : 0) + (draftingNow ? 5.2 : 0)) *
-      (onRoad ? 1.0 : Math.min(1.0, baseOffroad + 0.06)) *
-      wheelState.speedMult;
-    const baseAccel =
-      spec.baseAccel *
-      tune.accelMult *
-      (1 + mods.accelBonus) *
-      (usingNitro ? 1.48 : 1.0) *
-      (draftingNow ? 1.18 : 1.0) *
-      (wheelState.missingCount > 0 ? 0.78 : 1.0);
+    // Sim-cade driving model (src/drivingModel.js): tyres, weight transfer, gearbox, assists.
+    // Upgrades/tuning/nitro/draft/damage feed it as power, drag and grip multipliers.
+    const topSpeedRatio =
+      Math.max(0.3, (spec.baseMaxSpeed + mods.maxSpeedBonus + tune.maxSpeedDelta) / spec.baseMaxSpeed) *
+      Math.max(0.3, wheelState.speedMult);
+    const powerMult =
+      tune.accelMult * (1 + mods.accelBonus) * (usingNitro ? 1.55 : 1.0) * (wheelState.missingCount > 0 ? 0.78 : 1.0);
+    const dragMult = (1 / (topSpeedRatio * topSpeedRatio * topSpeedRatio)) * (draftingNow ? 0.72 : 1.0);
 
     // Local body basis vectors (forward = (sin yaw, cos yaw), right = (cos yaw, -sin yaw))
     const fwdX = Math.sin(v.yaw);
@@ -3161,26 +3162,50 @@ class RustbeltGame {
     let vFwd = v.vx * fwdX + v.vz * fwdZ;
     let vLat = v.vx * rightX + v.vz * rightZ;
 
-    // 6-Speed Automatic Transmission & realistic RPM curve
-    let gear = 1;
-    let rpmNorm = 0.16;
-    if (vFwd < -0.6 && throttle <= 0) {
-      gear = "R";
-      rpmNorm = THREE.MathUtils.clamp(0.2 + Math.abs(vFwd) / 14, 0.2, 0.92);
-    } else {
-      const ratios = [0, 0.17, 0.32, 0.49, 0.67, 0.84, 1.02];
-      const spdNorm = THREE.MathUtils.clamp(Math.abs(vFwd) / Math.max(18, maxSpeed), 0, 1.05);
-      for (let g = 1; g <= 6; g++) {
-        if (spdNorm <= ratios[g] || g === 6) {
-          gear = g;
-          const prevR = ratios[g - 1];
-          const span = Math.max(0.12, ratios[g] - prevR);
-          rpmNorm = THREE.MathUtils.clamp(0.28 + ((spdNorm - prevR) / span) * 0.68, 0.18, 0.99);
-          break;
-        }
-      }
+    const dm = v.dm || (v.dm = createDrivingState(spec));
+    const dmIn = this._dmInputs || (this._dmInputs = createDrivingInputs());
+    dm.vFwd = vFwd; // re-synced every frame: collisions/respawns write v.vx/v.vz directly
+    dm.vLat = vLat;
+    dm.yawRate = v.yawRate;
+    dm.yaw = v.yaw;
+    dmIn.steer = rawSteer;
+    dmIn.gas = this.driveInput.gas ? 1 : 0;
+    dmIn.brake = this.driveInput.brake ? 1 : 0;
+    dmIn.handbrake = !!this.driveInput.handbrake;
+    dmIn.assistLevel = assistLevelFromSteeringMode(steerMode);
+    dmIn.abs = absOn;
+    dmIn.tcs = tcsOn;
+    dmIn.stm = stmOn;
+    dmIn.assistBlend = assistBlend;
+    dmIn.steerSens = steerSens;
+    dmIn.surface = onRoad ? "asphalt" : "dirt";
+    dmIn.offroadRetention = baseOffroad;
+    dmIn.gripMult = (onRoad ? weatherGrip : 0.94 + weatherGrip * 0.06) * (1 + mods.handlingBonus * 0.5);
+    dmIn.powerMult = powerMult;
+    dmIn.dragMult = dragMult;
+    dmIn.steerPull = wheelState.steerPull;
+    dmIn.engineOn = v.fuel > 0;
+    dmIn.airborne = this.airTime > 0.05;
+    stepDrivingModel(dm, dmIn, spec, dt);
+
+    vFwd = dm.vFwd;
+    vLat = dm.vLat;
+    v.yawRate = dm.yawRate;
+    v.yaw = dm.yaw;
+    v.steerAngle = dm.steerAngle;
+    v.absActive = dm.absActive;
+    v.tcsActive = dm.tcsActive;
+    v.stmActive = dm.stmActive;
+    v.drifting = dm.drifting;
+    v.bodyRoll = dm.roll; // exported for mesh/camera hooks
+    v.bodyPitch = dm.pitch;
+    if (v.fuel > 0 && throttle > 0) {
+      v.fuel = Math.max(0, v.fuel - (0.34 + (usingNitro ? 0.24 : 0)) * dt);
     }
-    const upshifted = typeof gear === "number" && typeof this.lastGear === "number" && gear > this.lastGear && throttle > 0;
+
+    const gear = dm.gear === -1 ? "R" : dm.gear;
+    const rpmNorm = dm.rpmNorm;
+    const upshifted = dm.shiftEvent === 1 && throttle > 0;
     if (upshifted) {
       this.shiftFlashTimer = 0.14;
     }
@@ -3197,102 +3222,7 @@ class RustbeltGame {
     this._wasBoosting = usingNitro || (throttle > 0 && rpmNorm > 0.78 && mods.engineTier >= 1);
     this.lastGear = gear;
     v.gear = gear;
-    v.rpm = Math.round(850 + rpmNorm * 6250);
-
-    // Longitudinal drive/brake forces + Forza TCS & ABS
-    v.absActive = false;
-    v.tcsActive = false;
-    v.stmActive = false;
-
-    const slipAngle = Math.atan2(vLat, Math.max(3.5, Math.abs(vFwd)));
-    const slipRatio = Math.abs(vLat) / Math.max(4.0, Math.abs(vFwd));
-    let longForce = 0;
-
-    if (v.fuel <= 0) {
-      longForce = -vFwd * 1.4;
-    } else if (throttle > 0) {
-      const gearTorqueCurve = 1.18 - rpmNorm * 0.22;
-      let driveForce = baseAccel * gearTorqueCurve * Math.min(1.08, surfaceGrip);
-      // RWD / high-power wheelspin when cornering on loose dirt/wet pavement
-      const driveSlipPenalty = spec.driveType === "RWD" ? 1.45 : spec.driveType === "4WD" ? 0.85 : 0.72;
-      const wheelspinRisk = (Math.abs(slipAngle) > 0.16 || !onRoad || weatherGrip < 0.9) && Math.abs(vFwd) > 4;
-      if (wheelspinRisk && tcsOn) {
-        driveForce *= 0.82;
-        v.tcsActive = true;
-      } else if (wheelspinRisk && !tcsOn) {
-        // Without TCS, rear kicks out slightly with wheelspin dust
-        v.yawRate += rawSteer * 0.42 * driveSlipPenalty * dt;
-      }
-      longForce = driveForce;
-      v.fuel = Math.max(0, v.fuel - (0.34 + (usingNitro ? 0.24 : 0)) * dt);
-    } else if (throttle < 0) {
-      if (vFwd > 1.2) {
-        // Braking forward motion: ABS modulates peak braking without locking front wheels
-        if (absOn) {
-          longForce = -baseAccel * 1.95 * Math.min(1.06, surfaceGrip);
-          if (Math.abs(rawSteer) > 0.1 && vFwd > 10) v.absActive = true;
-        } else {
-          // Locked brakes lose slight peak grip and induce understeer
-          longForce = -baseAccel * 1.62 * Math.min(0.95, surfaceGrip);
-        }
-      } else {
-        longForce = -baseAccel * 0.78;
-      }
-    } else {
-      // Rolling resistance & engine braking
-      longForce = -vFwd * (onRoad ? 0.34 : 0.88);
-    }
-
-    // Dynamic aerodynamic drag + top-speed cap
-    const aeroDrag = (vFwd * Math.abs(vFwd)) * (baseAccel / (maxSpeed * maxSpeed));
-    vFwd += (longForce - aeroDrag) * dt;
-    if (throttle <= 0 && vFwd < -14) vFwd = -14;
-
-    // Weight transfer (positive on braking loads front axle; positive throttle squats rear)
-    const loadShift = THREE.MathUtils.clamp(-throttle * 0.18, -0.22, 0.24);
-
-    // Forza Steering Mode: Assisted / Normal / Simulation countersteer + speed sensitivity
-    const speedRatio = THREE.MathUtils.clamp(Math.abs(vFwd) / 36, 0, 1);
-    const maxSteerAngle = THREE.MathUtils.lerp(0.54, 0.26, speedRatio * (0.55 + assistBlend * 0.35));
-    let desiredSteer = rawSteer * maxSteerAngle * steerSens;
-
-    if (steerMode === "assisted") {
-      desiredSteer -= THREE.MathUtils.clamp(slipAngle * (0.65 + assistBlend * 0.3), -0.35, 0.35);
-      // Slight gentle braking aid into hard slides if over-speeding off-track
-      if (Math.abs(slipAngle) > 0.45 && Math.abs(vFwd) > 22) {
-        vFwd *= 1 - 0.35 * dt;
-      }
-    } else if (steerMode === "normal") {
-      desiredSteer -= THREE.MathUtils.clamp(slipAngle * (0.38 + assistBlend * 0.22), -0.25, 0.25);
-    }
-    // In "simulation" mode, zero hidden countersteer — pure driver reaction!
-
-    const steerRate = steerMode === "simulation" ? 13.5 : 9.5 + assistBlend * 4.5;
-    const pulledSteer = desiredSteer + wheelState.steerPull * THREE.MathUtils.clamp(Math.abs(vFwd) / 14, 0, 1);
-    v.steerAngle = THREE.MathUtils.lerp(v.steerAngle, THREE.MathUtils.clamp(pulledSteer, -0.58, 0.58), Math.min(1, dt * steerRate));
-
-    // Yaw rate & lateral cornering physics
-    const lockPenalty = !absOn && throttle < 0 && vFwd > 6 ? 0.38 : 1.0;
-    const frontGrip = (1.0 + loadShift * 0.55) * surfaceGrip * lockPenalty * (1 + mods.handlingBonus * 0.7);
-    const targetYawRate =
-      Math.abs(vFwd) > 0.4
-        ? (v.steerAngle / 0.44) * spec.turnRate * frontGrip * THREE.MathUtils.clamp(Math.abs(vFwd) / 7.5, 0.25, 1.0) * (vFwd >= -0.1 ? 1 : -1)
-        : 0;
-
-    // STM (Forza Stability Management) damps excessive oversteer / tank-slappers
-    const lateralGripRate = (onRoad ? 6.4 : 4.2 + mods.offroadGrip * 3.0) * surfaceGrip * (1 + mods.handlingBonus * 0.4);
-    let stmYawDamp = 0;
-    if (stmOn && (Math.abs(slipAngle) > 0.22 || slipRatio > 0.24) && Math.abs(vFwd) > 6) {
-      stmYawDamp = -vLat * 0.16;
-      v.stmActive = true;
-      vLat *= Math.max(0, 1 - dt * (lateralGripRate + 3.4));
-    } else {
-      vLat *= Math.max(0, 1 - dt * lateralGripRate);
-    }
-
-    const yawInertia = steerMode === "simulation" ? 7.5 : 10.5;
-    v.yawRate = THREE.MathUtils.lerp(v.yawRate, targetYawRate + stmYawDamp, Math.min(1, dt * yawInertia));
-    v.yaw += v.yawRate * dt;
+    v.rpm = Math.round(dm.rpm);
 
     // Reconstruct world-space velocity from updated heading & damped lateral velocity
     const newFwdX = Math.sin(v.yaw);
@@ -3365,9 +3295,8 @@ class RustbeltGame {
     v.rig.root.rotation.y = v.yaw;
 
     // Suspension squat/dive + lateral G-force body roll + missing wheel tilt
-    const accelSquat = THREE.MathUtils.clamp(longForce / 28, -1, 1) * -0.042;
-    const latG = THREE.MathUtils.clamp((v.yawRate * vFwd) / 26, -1.2, 1.2);
-    const bodyRoll = ((latG * 0.075) / (1 + mods.handlingBonus * 0.6)) * tune.rollMult;
+    const accelSquat = dm.pitch / (1 + mods.handlingBonus * 0.4);
+    const bodyRoll = (dm.roll / (1 + mods.handlingBonus * 0.6)) * tune.rollMult;
     v.rig.chassisGroup.rotation.x = THREE.MathUtils.lerp(
       v.rig.chassisGroup.rotation.x,
       terrainPitch + accelSquat + wheelState.pitchOffset,
@@ -3387,7 +3316,8 @@ class RustbeltGame {
     });
 
     // Frame-rate independent tire dust, skid marks, damage smoke & exhaust flames
-    const heavySlip = Math.abs(vLat) > 3.6 || (!absOn && throttle < 0 && vFwd > 8);
+    const heavySlip =
+      Math.abs(vLat) > 3.6 || dm.frontSlide > 0.5 || dm.rearSlide > 0.5 || dm.wheelspin > 0.4 || (!absOn && throttle < 0 && vFwd > 8);
     if ((!onRoad && Math.abs(vFwd) > 5) || usingNitro || heavySlip) {
       this._dustAccum += dt;
       const emitInterval = usingNitro ? 0.032 : 0.055;
@@ -3483,7 +3413,7 @@ class RustbeltGame {
     this.sound.updateEngine(v.fuel > 0, Math.min(1, Math.abs(vFwd) / 45), throttle, mods.engineTier, usingNitro, rpmNorm);
     this.sound.updateSurfaceAudio(
       v.fuel > 0 && Math.abs(vFwd) > 1.5,
-      Math.min(1, Math.abs(vLat) / 9.5),
+      Math.min(1, Math.max(Math.abs(vLat) / 9.5, dm.wheelspin, dm.rearSlide * 0.8, dm.frontSlide * 0.6)),
       onRoad ? 0 : Math.min(1, Math.abs(vFwd) / 28),
       !absOn && throttle < 0 && vFwd > 8
     );
@@ -3494,7 +3424,7 @@ class RustbeltGame {
     const targetFov =
       62 +
       fovOffset +
-      THREE.MathUtils.clamp((Math.abs(vFwd) - 10) / 36, 0, 1) * 7.5 +
+      THREE.MathUtils.clamp((Math.abs(vFwd) - 8) / 38, 0, 1) * 10 +
       (usingNitro ? 4.2 : 0) +
       (this.isDrafting ? 2.2 : 0);
     if (Math.abs(this.camera.fov - targetFov) > 0.08) {
@@ -3503,12 +3433,20 @@ class RustbeltGame {
     }
 
     if (!this.lookDragActive && this.settings.autoRecenterCamera && !this.lookBackActive) {
-      let diff = v.yaw - this.cameraYaw;
+      // Chase cam lags the car and swings toward the direction of travel while drifting
+      let diff = v.yaw + THREE.MathUtils.clamp(dm.bodySlip, -0.9, 0.9) * 0.45 - this.cameraYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.cameraYaw += diff * Math.min(1, dt * 4.5);
+      this.cameraYaw += diff * Math.min(1, dt * (3.6 + Math.min(2.4, Math.abs(vFwd) * 0.05)));
     }
     const chaseDist = 8.4 + Math.min(2.4, Math.abs(vFwd) * 0.048);
+    // Look into the turn + subtle high-speed / off-road shake
+    const lookSideTarget = THREE.MathUtils.clamp(v.yawRate * 1.6, -2.2, 2.2);
+    this._camLookSide = THREE.MathUtils.lerp(this._camLookSide || 0, lookSideTarget, Math.min(1, dt * 3));
+    const speedShake =
+      THREE.MathUtils.clamp((Math.abs(vFwd) - 28) / 25, 0, 1) * 0.05 +
+      (!onRoad && this.airTime <= 0.05 ? THREE.MathUtils.clamp(Math.abs(vFwd) / 30, 0, 1) * 0.07 : 0);
+    if (speedShake > this.cameraShake) this.cameraShake = speedShake;
     const shakeAmp = this.cameraShake * 0.42;
     const shakeX = shakeAmp > 0.005 ? (Math.random() - 0.5) * shakeAmp : 0;
     const shakeY = shakeAmp > 0.005 ? (Math.random() - 0.5) * shakeAmp * 0.7 : 0;
@@ -3521,8 +3459,14 @@ class RustbeltGame {
       const camX = v.x - Math.sin(this.cameraYaw) * chaseDist + shakeX;
       const camZ = v.z - Math.cos(this.cameraYaw) * chaseDist;
       const camY = v.y + 3.05 + this.cameraPitch * 3.8 + shakeY;
-      this.camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 9));
-      this.camera.lookAt(v.x + newFwdX * 3.2, v.y + 1.35 + shakeY * 0.5, v.z + newFwdZ * 3.2);
+      const camTarget = this._chaseCamTarget || (this._chaseCamTarget = new THREE.Vector3());
+      this.camera.position.lerp(camTarget.set(camX, camY, camZ), Math.min(1, dt * 9));
+      const side = this._camLookSide;
+      this.camera.lookAt(
+        v.x + newFwdX * 3.2 + newRightX * side,
+        v.y + 1.35 + shakeY * 0.5,
+        v.z + newFwdZ * 3.2 + newRightZ * side
+      );
     }
   }
 
