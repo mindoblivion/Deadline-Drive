@@ -14,6 +14,15 @@ import {
 import { AiScavengerManager, StormController } from "./storm.js";
 import { DynamicSkyWeather } from "./skyWeather.js";
 import { computeScaledGridConfig, computeTuningModifiers } from "./raceMath.js";
+import {
+  createRemoteTrack,
+  createSendGate,
+  isTrackStale,
+  pushSnapshotSmooth,
+  sampleAt,
+  smoothVisual,
+  stepSendGate,
+} from "./netSync.js";
 
 const DEFAULT_SETTINGS = {
   steeringMode: "normal", // "assisted" | "normal" | "simulation"
@@ -287,6 +296,7 @@ class RustbeltGame {
       this.activeVehicle.rig.detachCenterSpotLight();
     }
     this.remotePlayers.clear();
+    this._netSendGate = null;
     if (this.worldGroup) {
       this.scene.remove(this.worldGroup);
       disposeObjectTree(this.worldGroup);
@@ -953,6 +963,7 @@ class RustbeltGame {
 
   updateRemotePlayers(playersList) {
     if (!Array.isArray(playersList)) return;
+    const nowMs = performance.now();
     const seen = new Set();
     playersList.forEach((p) => {
       if (!p || !p.userId || p.userId === this.matchConfig.playerUid) return;
@@ -978,8 +989,11 @@ class RustbeltGame {
           speed: Number(p.speed) || 0,
           wheelSpin: 0,
           alive: p.alive !== false,
+          // netSync snapshot buffer: interpolation ~120 ms behind + dead reckoning
+          track: createRemoteTrack(),
         };
         this.remotePlayers.set(p.userId, entry);
+        pushSnapshotSmooth(entry.track, p, nowMs, nowMs);
       } else {
         if (p.chassisType && p.chassisType !== entry.chassisType) {
           this.worldGroup.remove(entry.rig.root);
@@ -993,8 +1007,13 @@ class RustbeltGame {
         entry.targetY = Number(p.y) || 0;
         entry.targetZ = Number(p.z) || 0;
         entry.targetYaw = Number(p.yaw) || 0;
-        entry.speed = Number(p.speed) || 0;
+        if (p.callsign) entry.callsign = p.callsign;
+        const wasAlive = entry.alive;
         entry.alive = p.alive !== false;
+        if (!entry.track) entry.track = createRemoteTrack();
+        // A revived/respawned player must not interpolate from where they died.
+        if (entry.alive && !wasAlive) entry.track = createRemoteTrack();
+        pushSnapshotSmooth(entry.track, p, nowMs, nowMs);
         entry.rig.root.visible = entry.alive;
       }
     });
@@ -2563,20 +2582,21 @@ class RustbeltGame {
       });
     }
 
-    // Update Remote Human Players with velocity dead-reckoning & shortest-angle yaw smoothing
+    // Update Remote Human Players: snapshot interpolation (~120 ms behind), dead-reckoning
+    // extrapolation when updates are late, decaying error correction + snap on large error.
+    const netNowMs = performance.now();
     this.remotePlayers.forEach((rp) => {
       if (!rp.alive) return;
+      const sample = rp.track ? sampleAt(rp.track, netNowMs) : null;
+      if (!sample) return;
+      const vis = smoothVisual(rp.track, sample, dt);
+      rp.x = vis.x;
+      rp.y = vis.y;
+      rp.z = vis.z;
+      rp.yaw = vis.yaw;
+      rp.speed = sample.speed;
+      rp.stale = isTrackStale(rp.track, netNowMs);
       const spd = rp.speed || 0;
-      rp.targetX += Math.sin(rp.targetYaw) * spd * dt;
-      rp.targetZ += Math.cos(rp.targetYaw) * spd * dt;
-      const alpha = Math.min(1, dt * 10);
-      rp.x = THREE.MathUtils.lerp(rp.x, rp.targetX, alpha);
-      rp.y = THREE.MathUtils.lerp(rp.y, rp.targetY, alpha);
-      rp.z = THREE.MathUtils.lerp(rp.z, rp.targetZ, alpha);
-      let dYaw = rp.targetYaw - rp.yaw;
-      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-      rp.yaw += dYaw * alpha;
       rp.rig.root.position.set(rp.x, rp.y, rp.z);
       rp.rig.root.rotation.y = rp.yaw;
       if (rp.rig.wheelMeshes && rp.rig.spec) {
@@ -3530,27 +3550,55 @@ class RustbeltGame {
   }
 
   _syncCloudState(dt) {
-    this.syncAccumulator += dt;
-    if (this.syncAccumulator < 0.22) return;
-    this.syncAccumulator = 0;
-
+    // Adaptive send policy (netSync.js): 0.15 s when fast & near a rival human, up to 1.0 s
+    // when idle / in the garage / nobody near; skips sends while receivers' dead reckoning is
+    // still accurate, with 1 s (moving) / 3 s (idle) keepalives. Payload is quantized.
     if (!window.AndroidBridge || !window.AndroidBridge.sendPlayerState) return;
     const v = this.activeVehicle || this.playerOwnedVehicle;
-    const payload = {
-      x: Number((this.mode === "driving" ? v.x : this.playerPos.x).toFixed(2)),
-      y: Number((this.mode === "driving" ? v.y : this.playerPos.y).toFixed(2)),
-      z: Number((this.mode === "driving" ? v.z : this.playerPos.z).toFixed(2)),
-      yaw: Number((this.mode === "driving" ? v.yaw : this.playerYaw).toFixed(3)),
-      speed: Number((this.mode === "driving" ? v.speed : 0).toFixed(2)),
-      health: Math.max(0, Math.min(100, Math.round((v.hp / v.maxHp) * 100))),
-      chassisType: v.type,
-      partsLevel: this.partsInstalledCount,
-      stormPhase: this.storm.phaseIndex,
-      checkpointsCrossed: Math.min(4, Math.max(0, this.crossedCheckpoints || 0)),
-      placement: Math.max(0, Math.min(25, Math.round(this.lastStandings?.rank || 0))),
-      alive: !this.matchEnded,
-    };
-    window.AndroidBridge.sendPlayerState(JSON.stringify(payload));
+    if (!v) return;
+    const driving = this.mode === "driving";
+    const px = driving ? v.x : this.playerPos.x;
+    const pz = driving ? v.z : this.playerPos.z;
+    const speed = driving ? v.speed : 0;
+
+    let nearestRivalDist = Infinity;
+    this.remotePlayers.forEach((rp) => {
+      if (!rp.alive || rp.stale) return;
+      const d = Math.hypot(rp.x - px, rp.z - pz);
+      if (d < nearestRivalDist) nearestRivalDist = d;
+    });
+    const rank = Math.round(this.lastStandings?.rank || 0);
+    const inGarage =
+      Math.abs(speed) < 1 && Math.hypot(px - STARTER_GARAGE_POS.x, pz - STARTER_GARAGE_POS.z) < 25;
+
+    if (!this._netSendGate) this._netSendGate = createSendGate();
+    const payload = stepSendGate(
+      this._netSendGate,
+      dt,
+      {
+        x: px,
+        y: driving ? v.y : this.playerPos.y,
+        z: pz,
+        yaw: driving ? v.yaw : this.playerYaw,
+        speed,
+        health: Math.max(0, Math.min(100, Math.round((v.hp / v.maxHp) * 100))),
+        chassisType: v.type,
+        partsLevel: this.partsInstalledCount,
+        stormPhase: this.storm.phaseIndex,
+        checkpointsCrossed: Math.min(4, Math.max(0, this.crossedCheckpoints || 0)),
+        placement: Math.max(0, Math.min(25, rank)),
+        alive: !this.matchEnded,
+      },
+      {
+        speed,
+        nearestRivalDist,
+        mode: this.mode,
+        inGarage,
+        matchEnded: this.matchEnded,
+        closeRace: rank > 0 && rank <= 3 && nearestRivalDist < 250,
+      }
+    );
+    if (payload) window.AndroidBridge.sendPlayerState(JSON.stringify(payload));
   }
 
   _finishMatch(victory, placement, reason = "extracted") {

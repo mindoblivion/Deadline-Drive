@@ -66,6 +66,8 @@ data class LobbyPlayerState(
   val alive: Boolean = true,
   val placement: Long = 0L,
   val checkpointsCrossed: Long = 0L,
+  /** Presence heartbeat (server time); host migration treats a doc as stale when this is old. */
+  val lastSeen: Timestamp? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )

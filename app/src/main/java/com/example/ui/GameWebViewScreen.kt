@@ -292,6 +292,8 @@ fun GameWebViewScreen(
             put("yaw", rp.yaw)
             put("speed", rp.speed)
             put("alive", rp.alive)
+            // Server write time (ms) so netSync.js can dedupe re-delivered snapshots and space them by send time
+            put("ts", rp.updatedAt?.toDate()?.time ?: 0L)
           }
         )
       }
