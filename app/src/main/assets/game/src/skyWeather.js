@@ -1,4 +1,5 @@
 import * as THREE from "../vendor/three.module.min.js";
+import { setVfxQuality } from "./vfx.js";
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vWorldDir;
@@ -82,6 +83,10 @@ const SKY_FRAG = /* glsl */ `
     gl_FragColor = vec4(sky, 1.0);
   }
 `;
+
+// "Season 01: Dustfall" colour grade targets (see docs/ART-PIPELINE.md)
+const DUSTFALL_HAZE = new THREE.Color(0xdcb98d);
+const DUSTFALL_GROUND_HAZE = new THREE.Color(0xb88f63);
 
 export class DynamicSkyWeather {
   constructor(scene, renderer) {
@@ -168,7 +173,10 @@ export class DynamicSkyWeather {
   setConfig({ weatherMode, particleQuality, drawDistanceMode }) {
     const changedWeather = weatherMode && weatherMode !== this.weatherMode;
     if (weatherMode) this.weatherMode = weatherMode;
-    if (particleQuality) this.particleQuality = particleQuality;
+    if (particleQuality) {
+      this.particleQuality = particleQuality;
+      setVfxQuality(particleQuality); // vehicle dust / tracks / sparks follow the same setting
+    }
     if (drawDistanceMode) this.drawDistanceMode = drawDistanceMode;
     if (changedWeather) {
       this._envRefreshAccum = 99;
@@ -283,7 +291,9 @@ export class DynamicSkyWeather {
       .clone()
       .lerp(horizonSunset, lowSun * 0.9)
       .lerp(horizonDust, this.dustIntensity * 0.75)
-      .lerp(horizonStorm, this.rainIntensity * 0.82);
+      .lerp(horizonStorm, this.rainIntensity * 0.82)
+      // Season 01 "Dustfall" grade: permanent sun-bleached dust haze on the horizon (fades in storms)
+      .lerp(DUSTFALL_HAZE, 0.2 * (1 - this.rainIntensity));
 
     const sunDay = new THREE.Color(0xfff4de);
     const sunGolden = new THREE.Color(0xff9c4a);
@@ -320,7 +330,8 @@ export class DynamicSkyWeather {
 
     // Fog & Draw Distance synced to horizon color
     if (fog) {
-      fog.color.copy(horizon);
+      // Warm, slightly darker ground haze than the sky horizon so distant terrain melts into dust
+      fog.color.copy(horizon).lerp(DUSTFALL_GROUND_HAZE, 0.22 * (1 - this.rainIntensity));
       const baseDensity =
         this.drawDistanceMode === "near"
           ? 0.00145
