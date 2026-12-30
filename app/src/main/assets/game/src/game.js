@@ -14,6 +14,7 @@ import {
 import { AiScavengerManager, StormController } from "./storm.js";
 import { DynamicSkyWeather } from "./skyWeather.js";
 import { computeScaledGridConfig, computeTuningModifiers } from "./raceMath.js";
+import { preloadVehicleModels } from "./modelLoader.js";
 
 const DEFAULT_SETTINGS = {
   steeringMode: "normal", // "assisted" | "normal" | "simulation"
@@ -3618,6 +3619,9 @@ class RustbeltGame {
   }
 }
 
+// Art pipeline: preload GLB vehicle models before the first rigs are built (procedural fallback on
+// failure; anything slower than the timeout is picked up by vehicles created later).
+await preloadVehicleModels({ timeoutMs: 3500 });
 const engine = new RustbeltGame();
 window.RustbeltEngine = engine;
 setTimeout(() => {

@@ -1,6 +1,8 @@
 import * as THREE from "../vendor/three.module.min.js";
 import { canAttachToSocket, createPartInstance } from "./parts.js";
 import { createVehicleAtlasTexture } from "./textures.js";
+import { createPaintMaterial, createRimMaterial, getVehicleTemplate } from "./modelLoader.js";
+import { registerVehicleVfx } from "./vfx.js";
 
 /**
  * 8 Vehicles sharing ONE identical modular rig hierarchy:
@@ -427,6 +429,10 @@ function createBullBarMesh(trackWidth, tier = 1) {
   return g;
 }
 
+// Distance (m) at which GLB vehicles swap to LOD1 (hysteresis on the way back).
+const LOD_ENTER_DIST = 42;
+const LOD_EXIT_DIST = 36;
+
 export function createVehicleMesh(type, options = {}) {
   const spec = VEHICLE_SPECS[type] || VEHICLE_SPECS.starter_truck;
   const stripped = Boolean(options.stripped);
@@ -443,13 +449,28 @@ export function createVehicleMesh(type, options = {}) {
   const bodyW = spec.trackWidth - 0.16;
   const totalLen = spec.wheelbase + 1.25;
 
+  // GLB art (models/<type>.glb via modelLoader.js) when preloaded; procedural rig otherwise.
+  // options.procedural forces the old rig (debug / budget fallback).
+  const tpl = options.procedural ? null : getVehicleTemplate(spec.id);
+  const RH = spec.rideHeight;
+  const tplPivotPos = (name) => {
+    const p = tpl && tpl.pivots[name];
+    return p ? [p.pos.x, p.pos.y - RH, p.pos.z] : null;
+  };
+  const tplSocketPos = (name) => {
+    const so = tpl && tpl.sockets[name];
+    return so ? [so.pos.x, so.pos.y - RH, so.pos.z] : null;
+  };
+
   // Shared 512x512 atlas + strictly 3 core materials (bodyMat, glassMat, lightMat)
-  const atlasTex = createVehicleAtlasTexture(bodyColor, spec.accentColor);
-  const bodyMat = new THREE.MeshStandardMaterial({
-    map: atlasTex,
-    roughness: 0.38,
-    metalness: 0.34,
-  });
+  // GLB path: one shared 1024 atlas, paint tinted in-shader (bodyMat.color is still the livery tint).
+  const bodyMat = tpl
+    ? createPaintMaterial(bodyColor, spec.accentColor)
+    : new THREE.MeshStandardMaterial({
+        map: createVehicleAtlasTexture(bodyColor, spec.accentColor),
+        roughness: 0.38,
+        metalness: 0.34,
+      });
   const glassMat = MAT_GLASS;
   const hlLeftMat = MAT_HEADLIGHT.clone();
   const hlRightMat = MAT_HEADLIGHT.clone();
@@ -667,6 +688,8 @@ export function createVehicleMesh(type, options = {}) {
   const makePivot = (name, x, y, z, axis, openAngle) => {
     const g = new THREE.Group();
     g.name = name;
+    const tp = tplPivotPos(name);
+    if (tp) [x, y, z] = tp;
     g.position.set(x, y, z);
     chassisGroup.add(g);
     const entry = { node: g, axis, openAngle, open: false, progress: 0 };
@@ -674,43 +697,90 @@ export function createVehicleMesh(type, options = {}) {
     return entry;
   };
 
+  // Instantiate template parts (shared geometry) as meshes under `parent`.
+  const tplMat = (part) => {
+    if (part.material) return part.material;
+    if (part.key === "glass") return glassMat;
+    if (part.key === "tail") return vehTaillightMat;
+    return bodyMat;
+  };
+  const mountParts = (parent, parts, name) => {
+    const meshes = [];
+    parts.forEach((part, i) => {
+      const m = new THREE.Mesh(part.geometry, tplMat(part));
+      m.name = parts.length > 1 ? `${name}_${i}` : name;
+      parent.add(m);
+      meshes.push(m);
+    });
+    return meshes;
+  };
+  const tplPivotBox = (name) => (tpl && tpl.pivots[name] && tpl.pivots[name].box) || null;
+  const glbHiMeshes = [];
+
   // Hood_Pivot (rear edge of hood)
   const hoodPivot = makePivot("Hood_Pivot", 0, hoodY, hoodHingeZ, "x", -THREE.MathUtils.degToRad(70));
-  const hoodMesh = new THREE.Mesh(new THREE.BoxGeometry(bodyW - 0.12, 0.12, hoodLen), bodyMat);
-  hoodMesh.position.set(0, 0.02, hoodLen * 0.5);
-  hoodPivot.node.add(hoodMesh);
-  addTapCollider(hoodPivot.node, bodyW - 0.1, 0.24, hoodLen, 0, 0.05, hoodLen * 0.5, { kind: "pivot", key: "Hood_Pivot" });
+  const hoodBox = tplPivotBox("Hood_Pivot");
+  let hoodTopY = 0.086;
+  let hoodCenterZ = hoodLen * 0.5;
+  if (hoodBox) {
+    glbHiMeshes.push(...mountParts(hoodPivot.node, tpl.pivots.Hood_Pivot.parts, "Hood"));
+    hoodLen = hoodBox.max.z - hoodBox.min.z;
+    hoodTopY = hoodBox.max.y + 0.006;
+    hoodCenterZ = (hoodBox.max.z + hoodBox.min.z) * 0.5;
+    const hc = new THREE.Vector3();
+    hoodBox.getCenter(hc);
+    const hs = new THREE.Vector3();
+    hoodBox.getSize(hs);
+    addTapCollider(hoodPivot.node, hs.x, Math.max(0.24, hs.y), hs.z, hc.x, hc.y, hc.z, { kind: "pivot", key: "Hood_Pivot" });
+  } else {
+    const hoodMesh = new THREE.Mesh(new THREE.BoxGeometry(bodyW - 0.12, 0.12, hoodLen), bodyMat);
+    hoodMesh.position.set(0, 0.02, hoodLen * 0.5);
+    hoodPivot.node.add(hoodMesh);
+    addTapCollider(hoodPivot.node, bodyW - 0.1, 0.24, hoodLen, 0, 0.05, hoodLen * 0.5, { kind: "pivot", key: "Hood_Pivot" });
+  }
 
   // Toggleable racing decal overlays (hidden when "none")
   const decalStripeMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
   const decalHazardMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
   const decalNumberMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
   const hoodStripeL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.015, hoodLen * 0.94), decalStripeMat);
-  hoodStripeL.position.set(-0.14, 0.086, hoodLen * 0.5);
+  hoodStripeL.position.set(-0.14, hoodTopY, hoodCenterZ);
   const hoodStripeR = hoodStripeL.clone();
   hoodStripeR.position.x = 0.14;
   hoodPivot.node.add(hoodStripeL, hoodStripeR);
 
   const hazardBand = new THREE.Mesh(new THREE.BoxGeometry(bodyW - 0.16, 0.016, 0.22), decalHazardMat);
-  hazardBand.position.set(0, 0.087, hoodLen * 0.72);
+  hazardBand.position.set(0, hoodTopY + 0.001, hoodBox ? hoodBox.min.z + hoodLen * 0.72 : hoodLen * 0.72);
   hoodPivot.node.add(hazardBand);
 
   // DoorL_Pivot / DoorR_Pivot (front A-pillar hinge edge)
   const doorLPivot = makePivot("DoorL_Pivot", -bodyW * 0.5, doorY, doorHingeZ, "y", -THREE.MathUtils.degToRad(65));
-  const doorLMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, doorH, doorLen), bodyMat);
-  doorLMesh.position.set(0.02, 0.04, -doorLen * 0.5);
-  doorLPivot.node.add(doorLMesh);
+  const doorBoxL = tplPivotBox("DoorL_Pivot");
+  if (doorBoxL) {
+    glbHiMeshes.push(...mountParts(doorLPivot.node, tpl.pivots.DoorL_Pivot.parts, "DoorL"));
+    doorLen = doorBoxL.max.z - doorBoxL.min.z;
+    doorH = doorBoxL.max.y - doorBoxL.min.y;
+  } else {
+    const doorLMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, doorH, doorLen), bodyMat);
+    doorLMesh.position.set(0.02, 0.04, -doorLen * 0.5);
+    doorLPivot.node.add(doorLMesh);
+  }
   const doorDecalL = new THREE.Mesh(new THREE.BoxGeometry(0.016, doorH * 0.58, doorLen * 0.44), decalNumberMat);
-  doorDecalL.position.set(-0.042, 0.04, -doorLen * 0.5);
+  doorDecalL.position.set(doorBoxL ? doorBoxL.min.x - 0.006 : -0.042, 0.04, -doorLen * 0.5);
   doorLPivot.node.add(doorDecalL);
   addTapCollider(doorLPivot.node, 0.24, doorH, doorLen, 0, 0.04, -doorLen * 0.5, { kind: "pivot", key: "DoorL_Pivot" });
 
   const doorRPivot = makePivot("DoorR_Pivot", bodyW * 0.5, doorY, doorHingeZ, "y", THREE.MathUtils.degToRad(65));
-  const doorRMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, doorH, doorLen), bodyMat);
-  doorRMesh.position.set(-0.02, 0.04, -doorLen * 0.5);
-  doorRPivot.node.add(doorRMesh);
+  const doorBoxR = tplPivotBox("DoorR_Pivot");
+  if (doorBoxR) {
+    glbHiMeshes.push(...mountParts(doorRPivot.node, tpl.pivots.DoorR_Pivot.parts, "DoorR"));
+  } else {
+    const doorRMesh = new THREE.Mesh(new THREE.BoxGeometry(0.11, doorH, doorLen), bodyMat);
+    doorRMesh.position.set(-0.02, 0.04, -doorLen * 0.5);
+    doorRPivot.node.add(doorRMesh);
+  }
   const doorDecalR = new THREE.Mesh(new THREE.BoxGeometry(0.016, doorH * 0.58, doorLen * 0.44), decalNumberMat);
-  doorDecalR.position.set(0.042, 0.04, -doorLen * 0.5);
+  doorDecalR.position.set(doorBoxR ? doorBoxR.max.x + 0.006 : 0.042, 0.04, -doorLen * 0.5);
   doorRPivot.node.add(doorDecalR);
   addTapCollider(doorRPivot.node, 0.24, doorH, doorLen, 0, 0.04, -doorLen * 0.5, { kind: "pivot", key: "DoorR_Pivot" });
 
@@ -736,7 +806,27 @@ export function createVehicleMesh(type, options = {}) {
   const trunkPivot = makePivot("Trunk_Pivot", 0, rearHingeY, rearHingeZ, "x", trunkOpenAngle);
   let vanDoorLPivot = null;
   let vanDoorRPivot = null;
-  if (spec.rearDoorType === "tailgate") {
+  const trunkBox = tplPivotBox("Trunk_Pivot");
+  if (tpl && spec.rearDoorType === "van_doors" && tpl.pivots.VanDoorL_Pivot && tpl.pivots.VanDoorR_Pivot) {
+    vanDoorLPivot = makePivot("VanDoorL_Pivot", 0, 0, 0, "y", -THREE.MathUtils.degToRad(110));
+    vanDoorRPivot = makePivot("VanDoorR_Pivot", 0, 0, 0, "y", THREE.MathUtils.degToRad(110));
+    [vanDoorLPivot, vanDoorRPivot].forEach((vp) => {
+      const tp = tpl.pivots[vp.node.name];
+      glbHiMeshes.push(...mountParts(vp.node, tp.parts, vp.node.name.replace("_Pivot", "")));
+      const c = new THREE.Vector3();
+      const sz = new THREE.Vector3();
+      tp.box.getCenter(c);
+      tp.box.getSize(sz);
+      addTapCollider(vp.node, sz.x, sz.y, Math.max(0.26, sz.z), c.x, c.y, c.z, { kind: "pivot", key: "Trunk_Pivot" });
+    });
+  } else if (trunkBox) {
+    glbHiMeshes.push(...mountParts(trunkPivot.node, tpl.pivots.Trunk_Pivot.parts, "Trunk"));
+    const c = new THREE.Vector3();
+    const sz = new THREE.Vector3();
+    trunkBox.getCenter(c);
+    trunkBox.getSize(sz);
+    addTapCollider(trunkPivot.node, sz.x, Math.max(0.26, sz.y), Math.max(0.26, sz.z), c.x, c.y, c.z, { kind: "pivot", key: "Trunk_Pivot" });
+  } else if (spec.rearDoorType === "tailgate") {
     const tg = new THREE.Mesh(new THREE.BoxGeometry(bodyW, 0.36, 0.12), bodyMat);
     tg.position.set(0, 0.18, 0);
     trunkPivot.node.add(tg);
@@ -768,6 +858,13 @@ export function createVehicleMesh(type, options = {}) {
   const registerSocket = (id, socketType, parent, x, y, z, tapSize, requiresOpen = null) => {
     const node = new THREE.Group();
     node.name = id;
+    if (tpl && parent === chassisGroup) {
+      const tp = tplSocketPos(id);
+      if (tp) [x, y, z] = tp;
+    } else if (tpl && parent && parent.name && tpl.pivots[parent.name] && tpl.pivots[parent.name].sockets[id]) {
+      const lp = tpl.pivots[parent.name].sockets[id].pos;
+      [x, y, z] = [lp.x, lp.y, lp.z];
+    }
     node.position.set(x, y, z);
     parent.add(node);
     const tapCollider = addTapCollider(node, tapSize[0], tapSize[1], tapSize[2], 0, 0, 0, {
@@ -841,7 +938,7 @@ export function createVehicleMesh(type, options = {}) {
   tlL.position.set(-bodyW * 0.34, 0.48, -totalLen * 0.5);
   const tlR = tlL.clone();
   tlR.position.x = bodyW * 0.34;
-  bodyGroup.add(tlL, tlR);
+  if (!tpl) bodyGroup.add(tlL, tlR);
 
   const makeGlowCone = (xPos) => {
     const geo = new THREE.ConeGeometry(1.15, 7.2, 10, 1, true);
@@ -891,9 +988,64 @@ export function createVehicleMesh(type, options = {}) {
     }
   };
 
+  // GLB wheel: hub-centred template parts (tyre on the paint/atlas material, rim on its own tintable
+  // material flagged isRim), scaled per tier like createWheelMesh, with an LOD1 child for distance.
+  const WHEEL_IDS = ["FL", "FR", "RL", "RR"];
+  const createGlbWheel = (idx, tier) => {
+    const grp = new THREE.Group();
+    const rScale = 1 + Math.max(0, tier - 1) * 0.065;
+    const wScale = 1 + Math.max(0, tier - 1) * 0.08;
+    const hi = new THREE.Group();
+    hi.name = "WheelHi";
+    const rimColor = tier <= 1 ? 0x94a3b8 : tier === 2 ? 0xa855f7 : 0xf59e0b;
+    let rimMat = null;
+    tpl.wheels[WHEEL_IDS[idx]].parts.forEach((part) => {
+      let mat = tplMat(part);
+      if (part.key === "rim") {
+        rimMat = rimMat || createRimMaterial(rimColor);
+        mat = rimMat;
+      }
+      const m = new THREE.Mesh(part.geometry, mat);
+      if (part.key === "rim") {
+        m.userData.isRim = true;
+        m.userData.defaultRimColor = rimColor;
+      }
+      hi.add(m);
+    });
+    grp.add(hi);
+    if (tpl.wheelLod) {
+      const lo = new THREE.Group();
+      lo.name = "WheelLod";
+      tpl.wheelLod.forEach((part) => {
+        const m = new THREE.Mesh(part.geometry, part.key === "rim" ? rimMat || createRimMaterial(rimColor) : tplMat(part));
+        if (part.key === "rim") {
+          m.userData.isRim = true;
+          m.userData.defaultRimColor = rimColor;
+        }
+        lo.add(m);
+      });
+      // LOD1 wheel is authored for the left side; mirror for the right
+      if (idx === 1 || idx === 3) lo.scale.x = -1;
+      lo.visible = false;
+      grp.add(lo);
+      grp.userData.lodHi = hi;
+      grp.userData.lodLo = lo;
+    }
+    grp.scale.set(wScale, rScale, rScale);
+    grp.userData.effectiveRadius = spec.wheelRadius * rScale;
+    return grp;
+  };
+
   // Attach/Detach mesh builder mapped purely by socketType
   const buildSocketVisual = (socket, part) => {
     const tier = part.tier || 1;
+    if (socket.socketType === "U-01_Wheel" && tpl) {
+      const m = createGlbWheel(socket.wheelIdx, tier);
+      applyRimToWheel(m, currentRimStyle);
+      wheelPivots[socket.wheelIdx].position.y = m.userData.effectiveRadius;
+      wheelMeshes[socket.wheelIdx] = m;
+      return m;
+    }
     if (socket.socketType === "U-01_Wheel") {
       const m = createWheelMesh(spec.wheelRadius, spec.wheelWidth, tier);
       applyRimToWheel(m, currentRimStyle);
@@ -1093,7 +1245,59 @@ export function createVehicleMesh(type, options = {}) {
 
   chassisGroup.position.y = spec.rideHeight;
 
-  return {
+  // ------------------------------------------------------------------
+  // GLB skin: replace the procedural shell with the template body (+ LOD1 for distant cars)
+  // ------------------------------------------------------------------
+  let lodState = null;
+  if (tpl) {
+    frameGroup.visible = false;
+    bodyGroup.children.slice().forEach((ch) => {
+      if (ch !== tlL && ch !== tlR) bodyGroup.remove(ch);
+    });
+    suspensionGroup.visible = false;
+    const glbBody = new THREE.Group();
+    glbBody.name = "BodyGLB";
+    glbBody.position.y = -RH; // template is authored in the root frame
+    mountParts(glbBody, tpl.body, "BodyShell");
+    chassisGroup.add(glbBody);
+    if (tpl.bodyLod && tpl.bodyLod.length) {
+      const glbLod = new THREE.Group();
+      glbLod.name = "BodyGLB_LOD1";
+      glbLod.position.y = -RH;
+      glbLod.visible = false;
+      mountParts(glbLod, tpl.bodyLod, "BodyShellLod");
+      chassisGroup.add(glbLod);
+      lodState = { hi: glbBody, lo: glbLod, far: false };
+      const camPos = new THREE.Vector3();
+      const rootPos = new THREE.Vector3();
+      // Switch on distance to the camera. Runs from the always-drawn contact shadow (1 frame latency, no game.js hook).
+      shadowPlane.onBeforeRender = (_r, _s, camera) => {
+        camera.getWorldPosition(camPos);
+        root.getWorldPosition(rootPos);
+        const d2 = camPos.distanceToSquared(rootPos);
+        const far = lodState.far ? d2 > LOD_EXIT_DIST * LOD_EXIT_DIST : d2 > LOD_ENTER_DIST * LOD_ENTER_DIST;
+        if (far === lodState.far) return;
+        lodState.far = far;
+        lodState.hi.visible = !far;
+        lodState.lo.visible = far;
+        glbHiMeshes.forEach((m) => (m.visible = !far));
+        // under-hood parts are invisible from distance: skip their draw calls
+        ["Socket_Battery", "Socket_Engine", "Socket_FuelTank"].forEach((id) => {
+          const sk = sockets[id];
+          if (sk && sk.mesh) sk.mesh.visible = !far;
+        });
+        for (let i = 0; i < wheelMeshes.length; i++) {
+          const w = wheelMeshes[i];
+          if (w && w.userData.lodHi) {
+            w.userData.lodHi.visible = !far;
+            w.userData.lodLo.visible = far;
+          }
+        }
+      };
+    }
+  }
+
+  const rig = {
     type,
     spec,
     root,
@@ -1135,5 +1339,9 @@ export function createVehicleMesh(type, options = {}) {
       if (fan) fan.rotation.z += dt * (4.5 + rpmNorm * 26);
     },
     setLights,
+    isGlb: Boolean(tpl),
+    getLodLevel: () => (lodState && lodState.far ? 1 : 0),
   };
+  registerVehicleVfx(rig);
+  return rig;
 }
