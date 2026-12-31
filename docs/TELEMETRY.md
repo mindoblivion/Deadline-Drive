@@ -104,7 +104,7 @@ it returns to the lobby instead of looping.
 `google-services.json` is not in the repo and `app/build.gradle.kts` / `gradle/libs.versions.toml` belong to the
 build/CI agent, so this is prepared but disabled.
 
-1. **Firebase console**: add an Android app with package `com.aistudio.rustbeltrun.kmvxqp`, enable Crashlytics
+1. **Firebase console**: add an Android app with package `com.mindoblivion.deadlinedrive`, enable Crashlytics
    and Analytics, download `google-services.json` → `app/google-services.json` (keep out of public git if
    preferred; CI can write it from a secret).
 2. **gradle/libs.versions.toml**:
@@ -131,13 +131,13 @@ build/CI agent, so this is prepared but disabled.
    `-keepattributes SourceFile,LineNumberTable` in proguard-rules.pro.
 5. **NDK Crashlytics is NOT needed**: there is no app-owned native code (game runs in WebView/Three.js; WebView
    renderer crashes surface via `onRenderProcessGone`, which we report as non-fatals).
-6. Uncomment `app/src/main/java/com/example/telemetry/FirebaseTelemetry.kt` and call
+6. Uncomment `app/src/main/java/com/mindoblivion/deadlinedrive/telemetry/FirebaseTelemetry.kt` and call
    `TelemetryHub.install(FirebaseTelemetry())` at the top of `MainActivity.onCreate` (before `setContent`).
    `perf_summary` is routed to Crashlytics logs (not Analytics) to stay inside Analytics quotas;
    `device_fps_bucket` also sets the `device_fps_bucket` user property — register it in the console.
 7. Register custom definitions in Analytics for the params you want in reports (e.g. `stage`, `trigger`,
    `bucket`, `slot`, `cp_index`, `placement`, `reason`).
-8. Verify: `adb shell setprop debug.firebase.analytics.app com.aistudio.rustbeltrun.kmvxqp` → DebugView; force a
+8. Verify: `adb shell setprop debug.firebase.analytics.app com.mindoblivion.deadlinedrive` → DebugView; force a
    test crash in a debug build; check a JS error appears as a non-fatal grouped by JS frame (`JsException`).
 9. Privacy: no user IDs, callsigns or lobby IDs are sent as event params. The lobby id does appear in
    breadcrumbs, which become Crashlytics logs once enabled — drop it from the `webview_create` breadcrumb if

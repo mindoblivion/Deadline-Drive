@@ -25,17 +25,17 @@
 }
 # The two bridge objects passed to addJavascriptInterface(...) as "AndroidBridge".
 # (Private top-level Kotlin classes: ui/GameWebViewScreen.kt, ui/VehicleShowroomScreen.kt.)
--keep class com.example.ui.RustbeltJsBridge { *; }
--keep class com.example.ui.ShowroomBridge { *; }
+-keep class com.mindoblivion.deadlinedrive.ui.RustbeltJsBridge { *; }
+-keep class com.mindoblivion.deadlinedrive.ui.ShowroomBridge { *; }
 
 # ---------------------------------------------------------------------------
 # Firestore data models (data/GameModels.kt)
 # ---------------------------------------------------------------------------
 # Firestore's CustomClassMapper reflects over getters/fields and needs the public
 # no-arg constructor (Kotlin generates it because every param has a default).
--keep class com.example.data.UserProfile { <init>(); <init>(...); *; }
--keep class com.example.data.MatchLobby { <init>(); <init>(...); *; }
--keep class com.example.data.LobbyPlayerState { <init>(); <init>(...); *; }
+-keep class com.mindoblivion.deadlinedrive.data.UserProfile { <init>(); <init>(...); *; }
+-keep class com.mindoblivion.deadlinedrive.data.MatchLobby { <init>(); <init>(...); *; }
+-keep class com.mindoblivion.deadlinedrive.data.LobbyPlayerState { <init>(); <init>(...); *; }
 # Belt-and-braces: anything else annotated @Keep or @IgnoreExtraProperties.
 -keep @androidx.annotation.Keep class * { <init>(...); *; }
 -keep @com.google.firebase.firestore.IgnoreExtraProperties class * { <init>(...); *; }

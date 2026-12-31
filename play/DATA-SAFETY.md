@@ -13,7 +13,7 @@ Account deletion requirement <https://support.google.com/googleplay/android-deve
 |---|---|---|---|
 | Google email, display name, photo URL, Firebase UID | `auth/GoogleAuthHelper.kt` (`signInWithCredential` lines 71, 112) | **Yes** → Firebase Auth | Sign-in is optional: `AuthScreen.kt:267-274` "QUICK RACE (25 DRIVERS • AI)" plays without an account (`MainActivity.kt:145-170`). |
 | IP address, user agent | Firebase Auth SDK (automatic) | Yes | Per Firebase disclosure page: used for security/abuse prevention. |
-| Callsign (defaults to **Google display name**) | `MainActivity.kt:182` `displayName`→`LobbyViewModel.kt:45` `ensureUserProfile(fallbackName)`; `RustbeltRepository.kt:83-112` | Yes → Firestore `users/{uid}` | Also written to `lobbies/{id}.hostCallsign`, `winnerCallsign`, `players/{uid}.callsign` — **visible to other players**. |
+| Callsign (defaults to a **generated handle** `Word-0000`, `data/Callsigns.kt`; never the Google name) | `MainActivity.kt` `Callsigns.forSeed(uid)`→`LobbyViewModel` `ensureUserProfile(defaultCallsign, legacyDisplayName)` (migrates old display-name callsigns) | Yes → Firestore `users/{uid}` | Also written to `lobbies/{id}.hostCallsign`, `winnerCallsign`, `players/{uid}.callsign` — **visible to other players**. |
 | Profile/progression: chassis, cosmetics, scrapCredits, unlocked vehicles | `RustbeltRepository.kt:114-164` | Yes | |
 | Match stats: matchesPlayed, wins, bestPlacement, partsInstalled | `RustbeltRepository.kt:166-200` | Yes | Not shown to others today (no leaderboard code exists — grep "leaderboard" = 0 hits). |
 | Lobby + live in-match state (game-world x/y/z, yaw, speed, health, placement, checkpoints) | `RustbeltRepository.kt:287-557` | Yes | Game coordinates, **not** device location. |
@@ -43,7 +43,7 @@ Ephemeral: **No** for all (stored in Firestore/Auth).
 
 | Category → Type | Collected | Shared | Required or optional | Purposes |
 |---|---|---|---|---|
-| **Personal info → Name** (Google display name used as default callsign; callsign is a nickname) | ✓ | ✗ | **Optional** (only if user signs in; Quick Race works without) | App functionality, Account management |
+| **Personal info → Name** (Google display name is received by Firebase Auth at sign-in; it is no longer used as the callsign) | ✓ | ✗ | **Optional** (only if user signs in; Quick Race works without) | App functionality, Account management |
 | **Personal info → Email address** | ✓ | ✗ | Optional | Account management |
 | **Personal info → User IDs** (Firebase UID) | ✓ | ✗ | Optional | App functionality, Account management, Fraud prevention/security |
 | **App activity → Other actions** (gameplay: matches, wins, placement, parts installed, in-match state, lobbies) | ✓ | ✗ | Optional | App functionality |
@@ -77,6 +77,9 @@ Also: update privacy policy §2.5, add an opt-out toggle (recommended), and if t
 ## 5. Gaps that must be closed before submission
 
 ### Gap 1 — In-app deletion exists but is **incomplete** (blocker for an honest "Yes, we delete")
+
+> **Status (feat/identity-compliance):** items 2–4 fixed in app and most of item 1: deletion now leaves every lobby the player is in (deletes `players/{uid}`, hands off host or deletes the lobby), deletes `users/{uid}`, aborts if that fails, checks for a recent sign-in *before* deleting anything, then clears DataStore and WebView storage. Still open: `winnerId`/`winnerCallsign` in *finished* lobbies (immutable under the rules) → needs the server-side cleanup / TTL below.
+
 `deleteCurrentAccount` (`GoogleAuthHelper.kt:148-185`) deletes `users/{uid}` and the Auth user, but:
 1. **Lobby data is left behind**: `lobbies/*/players/{uid}` docs (callsign + UID) and `lobbies/{id}.hostId/hostCallsign/memberUids/winnerId/winnerCallsign` remain. Firestore rules forbid client deletes of non-waiting lobbies (`firestore.rules` lobby `allow delete` requires `status == 'waiting'`).
 2. Profile delete failure is **swallowed** (`runCatching { … }.onFailure { Log.w }`, line 162-167) and Auth deletion proceeds → orphaned profile the user can no longer reach.
@@ -92,9 +95,15 @@ Also: update privacy policy §2.5, add an opt-out toggle (recommended), and if t
 Required in addition to the in-app path. Publish `docs/delete-account/` (draft in this PR) and put the URL in the form. The page must name the app/developer as on the Play listing and allow requesting deletion without reinstalling the app (email form is acceptable).
 
 ### Gap 3 — **No privacy policy link inside the app**
+
+> **Status:** Settings now has a Privacy row opening `LegalLinks.PRIVACY_POLICY_URL` (GitHub Pages, `docs/privacy/`). Enable Pages (main, /docs) before release; AuthScreen link still to do.
+
 Play's User Data policy requires the privacy policy both in the Console field **and within the app**. grep for "privacy" in `app/src/main` = 0 hits. **Build:** a "Privacy Policy" row in `SettingsScreen.kt` (next to Account & Data Deletion) and a link on `AuthScreen.kt` near the Sign-in button, opening the hosted URL via `CustomTabsIntent`/`ACTION_VIEW`.
 
 ### Gap 4 — Real name exposed to other players by default (privacy + UGC)
+
+> **Status:** fixed — callsign defaults to a generated handle (`data/Callsigns.kt`); existing profiles whose callsign equals the Google display name are migrated at sign-in. Profanity filter / Report player still open.
+
 Callsign defaults to the Google display name (`MainActivity.kt:182`) and is visible in open lobby lists to any signed-in user. **Build:** on first sign-in, prompt "Choose a callsign" pre-filled with a random handle (e.g. `Driver-4821`) rather than the real name; add a simple profanity filter on callsign/lobby name (both are user-generated text shown to others — Play UGC policy expects a way to report objectionable content; add "Report player" in lobby or restrict to preset lobby names).
 
 ### Gap 5 — Minor

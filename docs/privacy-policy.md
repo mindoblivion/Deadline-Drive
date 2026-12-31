@@ -37,7 +37,7 @@ We never see or store your Google password.
 ### 2.2 Your driver profile (cloud save, signed-in players only)
 Stored in Cloud Firestore at `users/{your UID}`:
 
-- **Callsign** — your in-game name, 2–24 characters. **By default it is pre-filled from your Google display name**; you can change it in the lobby. Pick a nickname if you don't want your real name shown to other players.
+- **Callsign** — your in-game name, 2–24 characters. **By default it is a generated handle such as "Dust-0412"; your Google display name is never used as your callsign.** You can change it in the lobby. (Profiles from early test builds that still used the display name are switched to a generated handle at your next sign-in.)
 - Preferred vehicle, cosmetic choices (livery, rims, decal), tuning preset, unlocked vehicles, scrap credits.
 - **Match statistics**: matches played, wins, best placement, parts installed.
 - Created/updated timestamps.
@@ -104,7 +104,7 @@ Deadline Drive is **not directed at children under 13** (or the minimum age of d
 
 **Without the app (web request):** email **[[CONTACT_EMAIL]]** from the Google address you used in the game, subject **"Deadline Drive – delete my account"**. We will confirm and complete the deletion within **[[30]] days**.
 
-**What gets deleted:** your sign-in account, email, display name, UID record, callsign, profile, progression and match statistics, and your entries in lobby/match records [[ensure server-side cleanup exists — see play/DATA-SAFETY.md §Gap 1]].
+**What gets deleted:** your sign-in account, email, display name, UID record, callsign, profile, progression and match statistics, and your entries in lobby records (the app leaves every lobby you are in and deletes your player entries before removing your account; your saved local data and the game's web storage on this device are cleared too). [[A finished match may still list you as winner until server-side cleanup removes it — see play/DATA-SAFETY.md §Gap 1.]]
 **What may be kept:** nothing, except data Google retains for security under its own policies, and data we must keep to comply with law.
 **On-device data:** uninstall the app or use Android **Settings → Apps → Deadline Drive → Storage → Clear storage**.
 

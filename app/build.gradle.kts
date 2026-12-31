@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "com.mindoblivion.deadlinedrive"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.rustbeltrun.kmvxqp"
+    applicationId = "com.mindoblivion.deadlinedrive"
     minSdk = 24
     targetSdk = 37
     versionCode = 1

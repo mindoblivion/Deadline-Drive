@@ -357,7 +357,7 @@ def build_truck(c, kind):
           face_zones={"+z": "hazard"} if t == "starter_truck" else None)
     b.box((0, RH + 0.02, zF - 0.25), (W - 0.6, 0.06, 0.6), "steel", bevel=0.0, rot=(-0.25, 0, 0))  # skid
     if raptor:
-        b.box((0, RH + 0.3, zF + 0.05), (W * 0.62, 0.08, 0.12), "grille", bevel=0.0)  # big FORD-ish slot
+        b.box((0, RH + 0.3, zF + 0.05), (W * 0.62, 0.08, 0.12), "grille", bevel=0.0)  # big slot grille
         for sx in (-1, 1):
             b.box((sx * 0.38, RH + 0.62, zF - 0.01), (0.06, 0.06, 0.04), "lamp", bevel=0.0)
     # hood (separate)

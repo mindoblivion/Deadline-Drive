@@ -1954,7 +1954,7 @@ class RustbeltGame {
   _openSpecModal() {
     const v = this.nearbyVehicle || this.activeVehicle || this.playerOwnedVehicle;
     if (!v) return;
-    document.getElementById("spec-veh-name").textContent = `${v.rig.spec.name} (${v.rig.spec.realWorldBasis})`;
+    document.getElementById("spec-veh-name").textContent = `${v.rig.spec.name} (${v.rig.spec.vehicleClass})`;
     document.getElementById("spec-engineering-notes").textContent = v.rig.spec.engineeringNote;
     const list = document.getElementById("spec-slots-list");
     list.innerHTML = "";
