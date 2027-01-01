@@ -15,8 +15,8 @@ applicationId = "com.aistudio.rustbeltrun.kmvxqp"   // AI Studio scaffold, old t
 Recommendation: **`com.mindoblivion.deadlinedrive`** (matches GitHub owner, reverse-DNS, no stale "rustbelt", no random suffix).
 
 Steps (single PR, code owners only — not part of this docs PR):
-- [ ] `applicationId = "com.mindoblivion.deadlinedrive"`
-- [ ] `namespace = "com.mindoblivion.deadlinedrive"` and move sources `com/example/**` → `com/mindoblivion/deadlinedrive/**` (package declarations, imports, `R`/`BuildConfig` imports, test packages in `app/src/test` + `androidTest`, `robolectric.properties` if it names the package). `MainActivity` is referenced relatively (`.MainActivity`) in the manifest so it follows the namespace.
+- [x] `applicationId = "com.mindoblivion.deadlinedrive"` (feat/identity-compliance)
+- [x] `namespace = "com.mindoblivion.deadlinedrive"` and move sources `com/example/**` → `com/mindoblivion/deadlinedrive/**` (package declarations, imports, `R`/`BuildConfig` imports, test packages in `app/src/test` + `androidTest`, `robolectric.properties` if it names the package). `MainActivity` is referenced relatively (`.MainActivity`) in the manifest so it follows the namespace.
 - [ ] `namespace` ≠ `applicationId` is allowed, but keep them equal to avoid confusion.
 - [ ] Firebase console: **add a new Android app** with the new package, add debug + upload + **Play App Signing** SHA-1/SHA-256, download new `google-services.json`; confirm `default_web_client_id` still resolves (Credential Manager sign-in fails silently otherwise — `GoogleAuthHelper.kt` returns `onUnauthenticated`).
 - [ ] Note `firebase_applet_config.xml` points at Firestore database `ai-studio-android-rustbelt-…`; renaming the DB is optional (not user-visible) but decide now if you want a clean prod project, since moving user data later is painful.

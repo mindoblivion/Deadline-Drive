@@ -2,7 +2,7 @@
 
 Play Console → **Grow users → Store presence → Main store listing**. Limits: title **30 chars**, short description **80 chars**, full description **4000 chars**. (Character counts below were checked with a script.)
 
-> ⚠️ **Trademark rule for every listing asset:** the in-game roster's `realBasis` strings (`GameModels.kt` `VEHICLE_ROSTER`: Ford Ranger/Bronco Raptor, Subaru WRX, Dodge Challenger, Porsche 911 Dakar, Toyota Hilux) must **not** appear in the title, descriptions, screenshots captions, feature graphic or trailer. Use the in-game names (Apex Desert Pickup, Stage Rally Boxer, Widebody V8 Interceptor…). Play's Impersonation/IP policy and the manufacturers' trade-dress rights make real brand names a rejection/takedown risk. Consider removing `realBasis` from the shipped showroom UI too.
+> ⚠️ **Trademark rule for every listing asset:** the roster is fully fictional (Season 01: Dustfall). Use only the in-game names: **1994 Rattler Hauler, Sidewinder, Boulderback, Dust Devil, Thunderhead, Dune Coupe, Packmule, Skeeter**. Never name a real manufacturer, model, racing series or parts brand (car makers, rally/raid events, shock/axle brands, engine trademarks) in the title, descriptions, screenshot captions, feature graphic or trailer — Play's Impersonation/IP policy and manufacturers' trade-dress rights make them a rejection/takedown risk. The app no longer ships any "real-world basis" text; internal type ids (e.g. `ranger_raptor`) are never shown to players.
 
 ## 1. App name (≤30)
 
@@ -51,7 +51,7 @@ OUTRUN THE STORM
 
 BUILD YOUR GARAGE
 • Earn scrap credits for placing, installing parts and takedowns.
-• Unlock new rigs: desert pickups, a trophy SUV, a stage rally car, a widebody V8 interceptor, a safari coupe, a cargo van and a dune buggy.
+• Unlock new rigs: the Sidewinder desert pickup, Boulderback trophy SUV, Dust Devil rally sedan, Thunderhead V8 muscle coupe, Dune Coupe, Packmule van and Skeeter sand rail.
 • Liveries, beadlock rims, decals and tuning presets (Baja Soft, Balanced, Highway Stiff).
 • Four routes: Highway Sprint, Canyon Night, Monsoon Salt Flats and Red Mesa Dusk, plus a daily challenge with bonus scrap.
 

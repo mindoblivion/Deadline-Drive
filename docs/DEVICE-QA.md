@@ -21,7 +21,7 @@ RAM, battery % at start, ambient temp (room), screen refresh rate.
 3. Brightness 50 %, Wi-Fi on, Bluetooth on, battery saver OFF, unplugged (for battery runs).
 4. Reset stats before each session:
    ```
-   adb shell dumpsys gfxinfo com.aistudio.rustbeltrun.kmvxqp reset
+   adb shell dumpsys gfxinfo com.mindoblivion.deadlinedrive reset
    adb shell dumpsys batterystats --reset
    adb logcat -c
    adb logcat -s DDTelemetry RustbeltDiag RustbeltWebGL > logcat_<device>_<session>.txt &
@@ -61,9 +61,9 @@ Every 5 min and at the pileup peak, screenshot the overlay. At session end:
 | Draw calls / triangles / geometries / textures | Overlay; geometries/textures must not climb across rematches (leak) |
 | JS heap | Overlay `heap` (Chromium WebView); should plateau, not grow per match |
 | Adaptive quality steps | `quality_step_down` events, overlay `quality L#` |
-| UI jank | `adb shell dumpsys gfxinfo com.aistudio.rustbeltrun.kmvxqp` (Janky frames %, 90th/95th/99th percentile) |
-| Memory | `adb shell dumpsys meminfo com.aistudio.rustbeltrun.kmvxqp` (TOTAL PSS, Graphics, GL mtrack) at 0/15/30 min; also the WebView renderer: `adb shell dumpsys meminfo | grep -i sandboxed_process` |
-| Battery | `adb shell dumpsys batterystats com.aistudio.rustbeltrun.kmvxqp > bs.txt` + % drop per 30 min; optional Battery Historian |
+| UI jank | `adb shell dumpsys gfxinfo com.mindoblivion.deadlinedrive` (Janky frames %, 90th/95th/99th percentile) |
+| Memory | `adb shell dumpsys meminfo com.mindoblivion.deadlinedrive` (TOTAL PSS, Graphics, GL mtrack) at 0/15/30 min; also the WebView renderer: `adb shell dumpsys meminfo | grep -i sandboxed_process` |
+| Battery | `adb shell dumpsys batterystats com.mindoblivion.deadlinedrive > bs.txt` + % drop per 30 min; optional Battery Historian |
 | Thermal | `adb shell dumpsys thermalservice` (Thermal Status 0–6 at start/end), skin temp if exposed; note throttling = FPS drop after 10+ min |
 | Crashes / errors | logcat `DDTelemetry` `[error]` lines, `render_process_gone`, ANR dialogs; `adb shell dumpsys dropbox --print data_app_crash` |
 | Diagnostics dump | Settings ▸ VIDEO ▸ **Copy diagnostics** → paste into the results doc |
@@ -80,7 +80,7 @@ away and resume after, controls must not be stuck (gas/steer released), no crash
 | I3 | Long background | Home, lock screen 5 min, return | WebView not killed; if renderer was killed → `render_process_gone` + clean reload, no crash |
 | I4 | Bluetooth audio switch | Connect/disconnect BT headphones mid-race | Audio follows route, no stall/crackle loop |
 | I5 | Rotate | Rotate 180° (landscape ↔ reverse landscape); try portrait (should stay locked) | No reload, canvas resizes, HUD correct |
-| I6 | Low memory | `adb shell am send-trim-memory com.aistudio.rustbeltrun.kmvxqp RUNNING_CRITICAL` then `... COMPLETE` (while backgrounded) | `trim_memory` logged; app survives or reloads cleanly |
+| I6 | Low memory | `adb shell am send-trim-memory com.mindoblivion.deadlinedrive RUNNING_CRITICAL` then `... COMPLETE` (while backgrounded) | `trim_memory` logged; app survives or reloads cleanly |
 | I7 | Notification shade / PiP-style overlays | Pull shade, open quick settings, dismiss | No pause bugs |
 | I8 | Network drop (multiplayer) | Airplane mode 15 s mid-race, then off | Game keeps rendering; remote players resync |
 | I9 | Kill renderer | `adb shell ps -A | grep sandboxed_process` → `adb shell kill <pid>` (root/emulator) or Chrome `chrome://crash` equivalent via debug build | WebView recreated (max 2×, then back to lobby); `render_process_gone` logged |

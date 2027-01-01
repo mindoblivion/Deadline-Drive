@@ -48,14 +48,14 @@ breaks wheel placement.
 
 | | target | current (LOD0 / LOD1 tris) |
 |---|---|---|
-| Hauler `starter_truck` | 3–8k tris | 5,484 / 958 |
-| Apex `ranger_raptor` | | 5,580 / 986 |
-| Ultra4 `bronco_raptor` | | 5,408 / 936 |
-| Rally `wrx_rally` | | 5,084 / 838 |
-| V8 `challenger_widebody` | | 4,916 / 788 |
-| Safari `dakar_coupe` | | 4,916 / 788 |
-| Van `cargo_van` | | 4,888 / 780 |
-| Buggy `desert_buggy` | | 4,864 / 772 |
+| Rattler Hauler `starter_truck` | 3–8k tris | 5,484 / 958 |
+| Sidewinder `ranger_raptor` | | 5,580 / 986 |
+| Boulderback `bronco_raptor` | | 5,408 / 936 |
+| Dust Devil `wrx_rally` | | 5,084 / 838 |
+| Thunderhead `challenger_widebody` | | 4,916 / 788 |
+| Dune Coupe `dakar_coupe` | | 4,916 / 788 |
+| Packmule `cargo_van` | | 4,888 / 780 |
+| Skeeter `desert_buggy` | | 4,864 / 772 |
 
 * LOD0 3–8k tris including 4 wheels; LOD1 ≤ 30 % (Blender Decimate 0.3 of the closed body + an 8-segment wheel).
 * GLB ≤ 400 KB after meshopt (currently 137–166 KB each, ≈1.2 MB for all 8). No textures inside GLBs.

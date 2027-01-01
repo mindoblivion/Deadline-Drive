@@ -87,9 +87,9 @@ Your driver profile (cloud save, signed-in players only)</h3>
 <p>Stored in Cloud Firestore at <code>users/{your UID}</code>:</p>
 <ul>
 <li><strong>Callsign</strong> — your in-game name, 2–24 characters.
-<strong>By default it is pre-filled from your Google display
-name</strong>; you can change it in the lobby. Pick a nickname if you
-don't want your real name shown to other players.</li>
+<strong>By default it is a generated handle such as
+"Dust-0412"; your Google display name is never used as your
+callsign.</strong> You can change it in the lobby.</li>
 <li>Preferred vehicle, cosmetic choices (livery, rims, decal), tuning
 preset, unlocked vehicles, scrap credits.</li>
 <li><strong>Match statistics</strong>: matches played, wins, best
@@ -228,8 +228,10 @@ We will confirm and complete the deletion within <strong>[[30]]
 days</strong>.</p>
 <p><strong>What gets deleted:</strong> your sign-in account, email,
 display name, UID record, callsign, profile, progression and match
-statistics, and your entries in lobby/match records [[ensure server-side
-cleanup exists — see play/DATA-SAFETY.md §Gap 1]]. <strong>What may be
+statistics, and your entries in lobby records (the app leaves every lobby you are
+in and deletes your player entries first; local data on this device is
+cleared too). [[A finished match may still list you as winner until
+server-side cleanup removes it — see play/DATA-SAFETY.md §Gap 1.]] <strong>What may be
 kept:</strong> nothing, except data Google retains for security under
 its own policies, and data we must keep to comply with law.
 <strong>On-device data:</strong> uninstall the app or use Android
