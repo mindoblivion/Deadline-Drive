@@ -542,7 +542,7 @@ private fun VehicleBlueprintCard(
         color = MaterialTheme.colorScheme.onSurface,
       )
       Text(
-        text = "Basis: ${vehicle.realBasis}",
+        text = "Class: ${vehicle.realBasis}",
         style = MaterialTheme.typography.labelSmall,
         color = TelemetryTeal,
       )

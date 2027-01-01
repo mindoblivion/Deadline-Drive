@@ -415,7 +415,7 @@ fun VehicleShowroomScreen(
                 color = SafetyAmber,
               )
               Text(
-                text = "Real-World Basis: ${selectedVehicle.realBasis} • ${selectedVehicle.drivetrain}",
+                text = "Class: ${selectedVehicle.realBasis} • ${selectedVehicle.drivetrain}",
                 style = MaterialTheme.typography.labelSmall,
                 color = TelemetryTeal,
               )

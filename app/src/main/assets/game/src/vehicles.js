@@ -25,8 +25,8 @@ import { registerVehicleVfx } from "./vfx.js";
 export const VEHICLE_SPECS = {
   starter_truck: {
     id: "starter_truck",
-    name: "1994 Rustbelt Hauler",
-    realWorldBasis: "Hilux / Classic Ranger Utility",
+    name: "1994 Desert Hauler",
+    realWorldBasis: "Classic Utility Pickup",
     layoutBadge: "4WD LADDER",
     chassisType: "ladder_frame",
     rearDoorType: "tailgate",
@@ -84,7 +84,7 @@ export const VEHICLE_SPECS = {
   ranger_raptor: {
     id: "ranger_raptor",
     name: "Apex Desert Pickup",
-    realWorldBasis: "2024 Ford Ranger Raptor",
+    realWorldBasis: "Baja Spec Pickup",
     layoutBadge: "4WD LIVE-VALVE",
     chassisType: "ladder_frame",
     rearDoorType: "tailgate",
@@ -142,7 +142,7 @@ export const VEHICLE_SPECS = {
   bronco_raptor: {
     id: "bronco_raptor",
     name: "Ultra4 Trophy SUV",
-    realWorldBasis: "Ford Bronco Raptor",
+    realWorldBasis: "Widebody Trophy SUV",
     layoutBadge: "4WD ULTRA4",
     chassisType: "ladder_frame",
     rearDoorType: "trunk",
@@ -200,7 +200,7 @@ export const VEHICLE_SPECS = {
   wrx_rally: {
     id: "wrx_rally",
     name: "Stage Rally Boxer",
-    realWorldBasis: "Subaru WRX ARA Rally Spec",
+    realWorldBasis: "Turbo Rally Sedan",
     layoutBadge: "AWD BOXER",
     chassisType: "unibody_cage",
     rearDoorType: "trunk",
@@ -253,12 +253,12 @@ export const VEHICLE_SPECS = {
     },
     maxHp: 120,
     engineeringNote:
-      "Seam-welded unibody tied into a multi-point FIA roll cage, symmetrical AWD, and lightweight rally trunk lid.",
+      "Seam-welded unibody tied into a multi-point rally roll cage, symmetrical AWD, and lightweight rally trunk lid.",
   },
   challenger_widebody: {
     id: "challenger_widebody",
     name: "Widebody V8 Interceptor",
-    realWorldBasis: "Dodge Challenger Widebody",
+    realWorldBasis: "Widebody V8 Muscle",
     layoutBadge: "RWD MUSCLE",
     chassisType: "unibody_cradle",
     rearDoorType: "trunk",
@@ -315,7 +315,7 @@ export const VEHICLE_SPECS = {
   dakar_coupe: {
     id: "dakar_coupe",
     name: "Safari Hydraulic Coupe",
-    realWorldBasis: "Porsche 911 Dakar",
+    realWorldBasis: "All-Terrain Rally Coupe",
     layoutBadge: "REAR-ENG AWD",
     chassisType: "unibody_skid",
     rearDoorType: "trunk",
@@ -373,7 +373,7 @@ export const VEHICLE_SPECS = {
   cargo_van: {
     id: "cargo_van",
     name: "Outback Cargo Van",
-    realWorldBasis: "Ford Transit / Econoline Overland",
+    realWorldBasis: "Overland Cargo Van",
     layoutBadge: "AWD VAN RIG",
     chassisType: "ladder_frame",
     rearDoorType: "van_doors",

@@ -25,9 +25,11 @@ object DiagnosticsExport {
       }
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
     val mem = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+    val store = com.example.store.StorePlatform.detect(context)
     return buildString {
       appendLine("Deadline Drive diagnostics")
       appendLine("app=${context.packageName} $pkg")
+      appendLine("store=${store.target.name} build_target=${store.buildTarget} has_gms=${store.hasGooglePlayServices} installer=${store.installerPackage ?: "none"}")
       appendLine("device=${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}) soc=${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else "?"}")
       appendLine("android=${Build.VERSION.RELEASE} sdk=${Build.VERSION.SDK_INT}")
       appendLine("webview=$webView")

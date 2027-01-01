@@ -114,6 +114,11 @@ fun TitleScreen(
   onOpenSettings: () -> Unit,
   onPreviewLoading: () -> Unit,
   onSignOut: () -> Unit,
+  showCloudLobbyButton: Boolean = true,
+  showSignOutButton: Boolean = true,
+  editionLabel: String = "",
+  localMatchesPlayed: Int = 0,
+  localWins: Int = 0,
 ) {
   val callsign = profile?.callsign?.ifBlank { fallbackCallsign } ?: fallbackCallsign
   var showLoreDialog by remember { mutableStateOf(false) }
@@ -169,6 +174,7 @@ fun TitleScreen(
         TitleTopBar(
           callsign = callsign,
           scrapCredits = scrapCredits,
+          showSignOutButton = showSignOutButton,
           onOpenSettings = onOpenSettings,
           onSignOut = onSignOut,
         )
@@ -183,6 +189,10 @@ fun TitleScreen(
           dailyTargetSec = dailyTargetSec,
           dailyRewardScrap = dailyRewardScrap,
           dailyCompleted = dailyCompleted,
+          showCloudLobbyButton = showCloudLobbyButton,
+          editionLabel = editionLabel,
+          localMatchesPlayed = localMatchesPlayed,
+          localWins = localWins,
           onStartDailyChallenge = onStartDailyChallenge,
           onQuickRace = onQuickRace,
           onOpenShowroom = onOpenShowroom,
@@ -224,6 +234,7 @@ fun TitleScreen(
         TitleTopBar(
           callsign = callsign,
           scrapCredits = scrapCredits,
+          showSignOutButton = showSignOutButton,
           onOpenSettings = onOpenSettings,
           onSignOut = onSignOut,
         )
@@ -263,6 +274,10 @@ fun TitleScreen(
               dailyTargetSec = dailyTargetSec,
               dailyRewardScrap = dailyRewardScrap,
               dailyCompleted = dailyCompleted,
+              showCloudLobbyButton = showCloudLobbyButton,
+              editionLabel = editionLabel,
+              localMatchesPlayed = localMatchesPlayed,
+              localWins = localWins,
               onStartDailyChallenge = onStartDailyChallenge,
               onQuickRace = onQuickRace,
               onOpenShowroom = onOpenShowroom,
@@ -284,7 +299,7 @@ fun TitleScreen(
     if (showLoreDialog) {
       AlertDialog(
         onDismissRequest = { showLoreDialog = false },
-        title = { Text("The Rustbelt Chronicle & Lore", color = SafetyAmber) },
+        title = { Text("The Dustfall Chronicle & Lore", color = SafetyAmber) },
         text = {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -337,6 +352,7 @@ fun TitleScreen(
 private fun TitleTopBar(
   callsign: String,
   scrapCredits: Int,
+  showSignOutButton: Boolean,
   onOpenSettings: () -> Unit,
   onSignOut: () -> Unit,
 ) {
@@ -384,21 +400,23 @@ private fun TitleTopBar(
           )
         }
       }
-      Surface(
-        color = BrushedIron.copy(alpha = 0.92f),
-        shape = ChamferBadgeShape,
-        border = BorderStroke(1.dp, SteelTrim.copy(alpha = 0.9f)),
-      ) {
-        IconButton(
-          onClick = onSignOut,
-          modifier = Modifier.testTag("title_sign_out_button"),
+      if (showSignOutButton) {
+        Surface(
+          color = BrushedIron.copy(alpha = 0.92f),
+          shape = ChamferBadgeShape,
+          border = BorderStroke(1.dp, SteelTrim.copy(alpha = 0.9f)),
         ) {
-          Icon(
-            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-            contentDescription = "Sign out",
-            tint = DesertSand,
-            modifier = Modifier.size(21.dp),
-          )
+          IconButton(
+            onClick = onSignOut,
+            modifier = Modifier.testTag("title_sign_out_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+              contentDescription = "Sign out",
+              tint = DesertSand,
+              modifier = Modifier.size(21.dp),
+            )
+          }
         }
       }
     }
@@ -413,6 +431,10 @@ private fun TitleBottomActionDock(
   dailyTargetSec: Int,
   dailyRewardScrap: Int,
   dailyCompleted: Boolean,
+  showCloudLobbyButton: Boolean,
+  editionLabel: String,
+  localMatchesPlayed: Int,
+  localWins: Int,
   onStartDailyChallenge: () -> Unit,
   onQuickRace: () -> Unit,
   onOpenShowroom: () -> Unit,
@@ -438,8 +460,8 @@ private fun TitleBottomActionDock(
         modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp, horizontal = 12.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
       ) {
-        TitleStatItem("MATCHES", "${profile?.matchesPlayed ?: 0}")
-        TitleStatItem("WINS", "${profile?.wins ?: 0}", highlight = true)
+        TitleStatItem("MATCHES", "${profile?.matchesPlayed ?: localMatchesPlayed}")
+        TitleStatItem("WINS", "${profile?.wins ?: localWins}", highlight = true)
         TitleStatItem(
           "BEST",
           if ((profile?.bestPlacement ?: 0L) > 0L) "#${profile?.bestPlacement}" else "--",
@@ -535,20 +557,22 @@ private fun TitleBottomActionDock(
       )
     }
 
-    // Secondary Utility Row: CLOUD LOBBIES + BLUEPRINTS + LORE + LOAD
+    // Secondary Utility Row: optional CLOUD LOBBIES + BLUEPRINTS + LORE + LOAD
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      BeveledSteelButton(
-        label = "LOBBIES",
-        icon = Icons.Filled.Groups,
-        accentColor = TelemetryTeal,
-        borderColor = TelemetryTeal.copy(alpha = 0.65f),
-        heightDp = 48,
-        onClick = onEnterLobby,
-        modifier = Modifier.weight(1.15f).testTag("title_enter_lobby_button"),
-      )
+      if (showCloudLobbyButton) {
+        BeveledSteelButton(
+          label = "LOBBIES",
+          icon = Icons.Filled.Groups,
+          accentColor = TelemetryTeal,
+          borderColor = TelemetryTeal.copy(alpha = 0.65f),
+          heightDp = 48,
+          onClick = onEnterLobby,
+          modifier = Modifier.weight(1.15f).testTag("title_enter_lobby_button"),
+        )
+      }
       BeveledSteelButton(
         label = "SPECS",
         icon = Icons.Filled.Description,
@@ -576,8 +600,11 @@ private fun TitleBottomActionDock(
       )
     }
 
+    val footerText =
+      if (editionLabel.isNotBlank()) "v1.0.0  •  SEASON 01 : DUSTFALL  •  $editionLabel"
+      else "v1.0.0  •  SEASON 01 : DUSTFALL"
     Text(
-      text = "v1.0.0  •  SEASON 01 : DUSTFALL",
+      text = footerText,
       style =
         TextStyle(
           fontFamily = JetBrainsMonoFamily,

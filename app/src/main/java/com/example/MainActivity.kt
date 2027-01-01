@@ -28,11 +28,13 @@ import com.example.data.GameSettingsRepository
 import com.example.data.MatchLobby
 import com.example.data.RustbeltRepository
 import com.example.data.UiState
+import com.example.store.StorePlatform
 import com.example.ui.AuthScreen
 import com.example.ui.GameWebViewScreen
 import com.example.ui.LoadingScreen
 import com.example.ui.LobbyScreen
 import com.example.ui.LobbyViewModel
+import com.example.ui.LocalModeHost
 import com.example.ui.SettingsScreen
 import com.example.ui.TitleScreen
 import com.example.ui.VehicleShowroomScreen
@@ -72,9 +74,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
+fun AppNavigation(auth: FirebaseAuth? = null) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val storeInfo = remember(context) { StorePlatform.detect(context) }
+  val activeAuth =
+    remember(auth, storeInfo.supportsGoogleSignIn) {
+      auth ?: if (storeInfo.supportsGoogleSignIn) runCatching { Firebase.auth }.getOrNull() else null
+    }
   val settingsRepo = remember(context) { GameSettingsRepository(context.applicationContext) }
   val settings by settingsRepo.settingsFlow.collectAsStateWithLifecycle(initialValue = GameSettings())
 
@@ -146,8 +153,8 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
   if (activeSolo != null) {
     GameWebViewScreen(
       lobby = activeSolo,
-      currentUserId = auth.currentUser?.uid ?: "solo_driver",
-      callsign = auth.currentUser?.displayName ?: "Driver",
+      currentUserId = activeAuth?.currentUser?.uid ?: "solo_driver",
+      callsign = activeAuth?.currentUser?.displayName ?: "Driver",
       remotePlayers = emptyList(),
       settings = settings,
       onUpdateSettings = updateSettingsGlobal,
@@ -159,24 +166,50 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
     return
   }
 
+  // Amazon Appstore / no-GMS / builds without Firebase config run full local mode with zero login wall.
+  if (activeAuth == null || !storeInfo.supportsGoogleSignIn) {
+    LocalModeHost(
+      settings = settings,
+      storeInfo = storeInfo,
+      onUpdateSettings = updateSettingsGlobal,
+      onResetSettings = resetSettingsGlobal,
+      onStartRace = { soloQuickRaceLobby = it },
+      onReturnToSignIn = null,
+    )
+    return
+  }
+
+  var offlineGarageSelected by remember { mutableStateOf(false) }
   val currentUser by
-    auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    activeAuth.authStateFlow().collectAsStateWithLifecycle(initialValue = activeAuth.currentUser)
   val user = currentUser
   if (user == null) {
-    AuthScreen(
-      onAuthSuccess = {},
-      onQuickRace = {
-        val seed = System.currentTimeMillis() % 900000L + 100000L
-        soloQuickRaceLobby =
-          MatchLobby(
-            id = "solo_$seed",
-            lobbyName = "Solo Quick Race",
-            status = "racing",
-            seed = seed,
-            playerCount = 1L,
-          )
-      },
-    )
+    if (offlineGarageSelected) {
+      LocalModeHost(
+        settings = settings,
+        storeInfo = storeInfo,
+        onUpdateSettings = updateSettingsGlobal,
+        onResetSettings = resetSettingsGlobal,
+        onStartRace = { soloQuickRaceLobby = it },
+        onReturnToSignIn = { offlineGarageSelected = false },
+      )
+    } else {
+      AuthScreen(
+        onAuthSuccess = { offlineGarageSelected = false },
+        onQuickRace = {
+          val seed = System.currentTimeMillis() % 900000L + 100000L
+          soloQuickRaceLobby =
+            MatchLobby(
+              id = "solo_$seed",
+              lobbyName = "Solo Quick Race",
+              status = "racing",
+              seed = seed,
+              playerCount = 1L,
+            )
+        },
+        onEnterOfflineGarage = { offlineGarageSelected = true },
+      )
+    }
   } else {
     val uid = user.uid
     val displayName = user.displayName ?: "Driver"
@@ -313,7 +346,7 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
             },
             onEnterLobby = { destination = AppDestination.LOBBY },
             onOpenShowroom = {
-              showroomVehicleId = profile?.preferredChassis ?: "ranger_raptor"
+              showroomVehicleId = profile?.preferredChassis ?: settings.preferredChassis
               returnDestination = AppDestination.TITLE
               destination = AppDestination.SHOWROOM
             },
@@ -326,6 +359,11 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
               destination = AppDestination.LOADING_PREVIEW
             },
             onSignOut = { signOut(credentialManager, scope) },
+            showCloudLobbyButton = storeInfo.supportsCloudLobbies,
+            showSignOutButton = true,
+            editionLabel = storeInfo.editionBadge,
+            localMatchesPlayed = settings.soloMatches,
+            localWins = settings.soloWins,
           )
         }
 
@@ -354,6 +392,7 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
             initialVehicleId = showroomVehicleId,
             onUpdateSettings = updateSettings,
             onSelectPreferredVehicle = { chosenId ->
+              updateSettings(settings.copy(preferredChassis = chosenId))
               lobbyViewModel.updateDriverPreferences(
                 profile?.callsign ?: displayName,
                 chosenId,

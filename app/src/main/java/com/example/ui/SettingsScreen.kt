@@ -69,6 +69,7 @@ fun SettingsScreen(
   onClose: () -> Unit,
   onPreviewLoadingScreen: (() -> Unit)? = null,
   onDeleteAccount: ((onError: (String) -> Unit) -> Unit)? = null,
+  onResetLocalGarage: (() -> Unit)? = null,
 ) {
   BackHandler { onClose() }
 
@@ -158,7 +159,7 @@ fun SettingsScreen(
         }
 
         LazyColumn(
-          modifier = Modifier.weight(1f).fillMaxWidth(),
+          modifier = Modifier.weight(1f).fillMaxWidth().testTag("settings_list"),
           contentPadding = PaddingValues(16.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -518,6 +519,7 @@ fun SettingsScreen(
                   }
                 }
               }
+              item { PrivacyPolicyCard() }
               if (onDeleteAccount != null) {
                 item {
                   var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -578,6 +580,56 @@ fun SettingsScreen(
                     )
                   }
                 }
+              } else if (onResetLocalGarage != null) {
+                item {
+                  var showResetConfirm by remember { mutableStateOf(false) }
+                  Card(
+                    colors = CardDefaults.cardColors(containerColor = AsphaltSlate),
+                    shape = RoundedCornerShape(16.dp),
+                  ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                      Text("Local Garage & Progress", style = MaterialTheme.typography.titleMedium)
+                      Spacer(modifier = Modifier.height(2.dp))
+                      Text(
+                        "Resets local settings, unlocked vehicles, scrap credits, and best times on this device.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                      Spacer(modifier = Modifier.height(10.dp))
+                      OutlinedButton(
+                        onClick = { showResetConfirm = true },
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("reset_local_data_button"),
+                      ) {
+                        Text("RESET LOCAL DATA", color = MaterialTheme.colorScheme.error)
+                      }
+                    }
+                  }
+                  if (showResetConfirm) {
+                    androidx.compose.material3.AlertDialog(
+                      onDismissRequest = { showResetConfirm = false },
+                      title = { Text("Reset Local Data?") },
+                      text = { Text("This resets all local settings, scrap credits, best times, and garage unlocks on this device.") },
+                      confirmButton = {
+                        Button(
+                          onClick = {
+                            showResetConfirm = false
+                            onResetLocalGarage()
+                          },
+                          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        ) {
+                          Text("RESET")
+                        }
+                      },
+                      dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = { showResetConfirm = false }) {
+                          Text("CANCEL")
+                        }
+                      },
+                    )
+                  }
+                }
               }
             }
           }
@@ -605,6 +657,89 @@ fun SettingsScreen(
         }
       }
     }
+  }
+}
+
+@Composable
+private fun PrivacyPolicyCard() {
+  val context = LocalContext.current
+  val store = remember(context) { com.example.store.StorePlatform.detect(context) }
+  var showDialog by remember { mutableStateOf(false) }
+
+  Card(
+    colors = CardDefaults.cardColors(containerColor = AsphaltSlate),
+    shape = RoundedCornerShape(16.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text("Privacy Policy • ${store.storeLabel}", style = MaterialTheme.typography.titleMedium)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          if (store.supportsGoogleSignIn)
+            "No ads, no location tracking, no data sold. View how local & optional cloud data work."
+          else
+            "Offline-first edition: no account, no ads, no analytics, and no personal data sent off-device.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Spacer(modifier = Modifier.width(10.dp))
+      OutlinedButton(
+        onClick = { showDialog = true },
+        border = BorderStroke(1.dp, TelemetryTeal),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.height(48.dp).testTag("settings_privacy_policy_button"),
+      ) {
+        Text("VIEW", color = TelemetryTeal)
+      }
+    }
+  }
+
+  if (showDialog) {
+    androidx.compose.material3.AlertDialog(
+      onDismissRequest = { showDialog = false },
+      title = { Text("Deadline Drive Privacy Summary", color = SafetyAmber) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            "Active edition: ${store.storeLabel}",
+            style = MaterialTheme.typography.labelLarge,
+            color = TelemetryTeal,
+          )
+          Text(
+            "• No ads, no advertising ID, and no loot boxes or data sales.\n" +
+              "• Permissions: Internet, network state, and vibration only. No camera, microphone, contacts, files, or real-world location access.\n" +
+              "• Local storage: Settings, unlocked vehicles, scrap credits, best times, and garage preferences are stored on this device.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          Text(
+            if (store.supportsGoogleSignIn)
+              "• Optional cloud sync: Only if you sign in with Google, Firebase Authentication and Firestore store your email, display name/callsign, vehicle preferences, and match stats for online lobbies. Delete anytime via Settings → Delete Account."
+            else
+              "• Amazon / offline edition: Google Sign-In and Firebase cloud services are disabled. Your garage progress stays on your device and can be cleared anytime via Settings → Reset Local Data.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          Text(
+            "• Diagnostics: Telemetry events stay in local memory unless you tap Copy Diagnostics and share the report yourself.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = { showDialog = false },
+          colors = ButtonDefaults.buttonColors(containerColor = SafetyAmber, contentColor = GreaseObsidian),
+        ) {
+          Text("CLOSE")
+        }
+      },
+      containerColor = AsphaltSlate,
+      shape = RoundedCornerShape(18.dp),
+    )
   }
 }
 
