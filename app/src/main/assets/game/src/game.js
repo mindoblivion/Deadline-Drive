@@ -385,7 +385,13 @@ class RustbeltGame {
     const gz = STARTER_GARAGE_POS.z;
     const gy = getTerrainHeight(gx, gz);
 
-    const starterRig = createVehicleMesh("starter_truck", { stripped: true });
+    const requestedChassis =
+      this.matchConfig &&
+      this.matchConfig.preferredChassis &&
+      VEHICLE_SPECS[this.matchConfig.preferredChassis]
+        ? this.matchConfig.preferredChassis
+        : "starter_truck";
+    const starterRig = createVehicleMesh(requestedChassis, { stripped: true });
     starterRig.root.position.set(gx, gy, gz);
     starterRig.root.rotation.y = Math.PI; // Facing -Z straight out open garage bay onto FM-170 highway
     starterRig.togglePivot("Hood_Pivot", true);
@@ -394,7 +400,7 @@ class RustbeltGame {
 
     this.starterVehicle = {
       id: "starter_truck_bay",
-      type: "starter_truck",
+      type: requestedChassis,
       rig: starterRig,
       x: gx,
       y: gy,
@@ -2907,7 +2913,10 @@ class RustbeltGame {
     if (nearVeh) {
       specBtn.classList.remove("hidden");
       if (this._isVehicleDriveable(nearVeh)) {
-        enterBtn.textContent = nearVeh.id === "starter_truck_bay" ? "DRIVE TRUCK" : `DRIVE ${nearVeh.rig.spec.layoutBadge}`;
+        enterBtn.textContent =
+          nearVeh.id === "starter_truck_bay" && nearVeh.type === "starter_truck"
+            ? "DRIVE TRUCK"
+            : `DRIVE ${nearVeh.rig.spec.layoutBadge}`;
         enterBtn.classList.remove("hidden");
       } else {
         enterBtn.classList.add("hidden");

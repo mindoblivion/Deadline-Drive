@@ -19,6 +19,16 @@ android {
     versionCode = 1
     versionName = "1.0"
 
+    val rawStoreTarget =
+      (project.findProperty("storeTarget") as? String)?.trim()?.lowercase().orEmpty()
+    val storeTarget =
+      when (rawStoreTarget) {
+        "", "auto" -> "auto"
+        "amazon", "google" -> rawStoreTarget
+        else -> throw GradleException("Invalid -PstoreTarget='$rawStoreTarget'. Use auto, amazon, or google.")
+      }
+    buildConfigField("String", "STORE_TARGET", "\"$storeTarget\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

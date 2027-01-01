@@ -61,6 +61,7 @@ import coil.compose.AsyncImage
 import com.mindoblivion.deadlinedrive.R
 import com.mindoblivion.deadlinedrive.auth.attemptAutoSignIn
 import com.mindoblivion.deadlinedrive.auth.onGoogleSignInClicked
+import com.mindoblivion.deadlinedrive.store.StorePlatform
 import com.mindoblivion.deadlinedrive.ui.theme.AsphaltSlate
 import com.mindoblivion.deadlinedrive.ui.theme.BrushedIron
 import com.mindoblivion.deadlinedrive.ui.theme.BurntSiennaBorder
@@ -77,22 +78,26 @@ import com.mindoblivion.deadlinedrive.ui.theme.TelemetryTeal
 fun AuthScreen(
   onAuthSuccess: () -> Unit,
   onQuickRace: () -> Unit = {},
+  onEnterOfflineGarage: () -> Unit = onQuickRace,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val storeInfo = remember(context) { StorePlatform.detect(context) }
   val credentialManager = remember(context) { CredentialManager.create(context) }
 
   var isLoading by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
 
-  LaunchedEffect(Unit) {
-    attemptAutoSignIn(
-      context = context,
-      credentialManager = credentialManager,
-      onAuthSuccess = onAuthSuccess,
-      onUnauthenticated = {},
-      scope = scope,
-    )
+  LaunchedEffect(storeInfo.supportsGoogleSignIn) {
+    if (storeInfo.supportsGoogleSignIn) {
+      attemptAutoSignIn(
+        context = context,
+        credentialManager = credentialManager,
+        onAuthSuccess = onAuthSuccess,
+        onUnauthenticated = {},
+        scope = scope,
+      )
+    }
   }
 
   Box(
@@ -184,7 +189,9 @@ fun AuthScreen(
         FeatureBadgeCard(
           icon = Icons.Filled.FlashOn,
           title = "25-Driver Grid",
-          subtitle = "Cloud squads + AI scavengers",
+          subtitle =
+            if (storeInfo.supportsCloudLobbies) "Cloud squads + AI scavengers"
+            else "Solo vs 24 AI scavengers",
           modifier = Modifier.weight(1f),
         )
       }
@@ -199,14 +206,17 @@ fun AuthScreen(
       ) {
         Column(modifier = Modifier.padding(18.dp)) {
           Text(
-            text = "Driver Garage Sign-In",
+            text = if (storeInfo.supportsGoogleSignIn) "Driver Garage Sign-In" else "Deadline Drive • ${storeInfo.storeLabel}",
             style = MaterialTheme.typography.titleLarge,
             color = DesertSand,
           )
           Spacer(modifier = Modifier.height(6.dp))
           Text(
             text =
-              "Sign in with Google to join 25-driver cloud lobbies, save your career wins, and drop into Season 01: Dustfall.",
+              if (storeInfo.supportsGoogleSignIn)
+                "Sign in with Google to join 25-driver cloud lobbies, save your career wins, and drop into Season 01: Dustfall."
+              else
+                "Full 25-driver racing, Daily Time Trials, 3D Garage Showroom, liveries, and local progress are ready without a Google account.",
             style = MaterialTheme.typography.bodyMedium,
             color = MutedChrome,
           )
@@ -219,63 +229,112 @@ fun AuthScreen(
             )
           }
           Spacer(modifier = Modifier.height(16.dp))
-          Button(
-            onClick = {
-              errorMessage = null
-              isLoading = true
-              onGoogleSignInClicked(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {
-                  isLoading = false
-                  onAuthSuccess()
-                },
-                onAuthError = { msg ->
-                  isLoading = false
-                  errorMessage = msg
-                },
-                scope = scope,
-                onAuthCancelled = { isLoading = false },
-              )
-            },
-            enabled = !isLoading,
-            colors =
-              ButtonDefaults.buttonColors(
-                containerColor = SafetyAmber,
-                contentColor = GreaseObsidian,
-              ),
-            shape = CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp),
-            modifier =
-              Modifier.fillMaxWidth().height(54.dp).testTag("google_signin_button"),
-          ) {
-            if (isLoading) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
-                color = GreaseObsidian,
-                strokeWidth = 2.5.dp,
-              )
-            } else {
+          if (storeInfo.supportsGoogleSignIn) {
+            Button(
+              onClick = {
+                errorMessage = null
+                isLoading = true
+                onGoogleSignInClicked(
+                  context = context,
+                  credentialManager = credentialManager,
+                  onAuthSuccess = {
+                    isLoading = false
+                    onAuthSuccess()
+                  },
+                  onAuthError = { msg ->
+                    isLoading = false
+                    errorMessage = msg
+                  },
+                  scope = scope,
+                  onAuthCancelled = { isLoading = false },
+                )
+              },
+              enabled = !isLoading,
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = SafetyAmber,
+                  contentColor = GreaseObsidian,
+                ),
+              shape = CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp),
+              modifier =
+                Modifier.fillMaxWidth().height(54.dp).testTag("google_signin_button"),
+            ) {
+              if (isLoading) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(22.dp),
+                  color = GreaseObsidian,
+                  strokeWidth = 2.5.dp,
+                )
+              } else {
+                Text(
+                  text = "SIGN IN WITH GOOGLE",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+              onClick = onQuickRace,
+              shape = CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp),
+              border = BorderStroke(1.5.dp, TelemetryTeal),
+              modifier =
+                Modifier.fillMaxWidth().height(50.dp).testTag("auth_quick_race_button"),
+            ) {
               Text(
-                text = "SIGN IN WITH GOOGLE",
+                text = "QUICK RACE (25 DRIVERS • AI)",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = TelemetryTeal,
+              )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+              onClick = onEnterOfflineGarage,
+              shape = CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp),
+              border = BorderStroke(1.dp, SteelTrim),
+              modifier =
+                Modifier.fillMaxWidth().height(48.dp).testTag("auth_offline_garage_button"),
+            ) {
+              Text(
+                text = "GARAGE & DAILY TRIAL (OFFLINE)",
+                style = MaterialTheme.typography.labelLarge,
+                color = DesertSand,
+              )
+            }
+          } else {
+            Button(
+              onClick = onEnterOfflineGarage,
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = SafetyAmber,
+                  contentColor = GreaseObsidian,
+                ),
+              shape = CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp),
+              modifier =
+                Modifier.fillMaxWidth().height(54.dp).testTag("auth_offline_garage_button"),
+            ) {
+              Text(
+                text = "ENTER GARAGE & PLAY",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
               )
             }
-          }
-          Spacer(modifier = Modifier.height(10.dp))
-          OutlinedButton(
-            onClick = onQuickRace,
-            shape = CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp),
-            border = BorderStroke(1.5.dp, TelemetryTeal),
-            modifier =
-              Modifier.fillMaxWidth().height(50.dp).testTag("auth_quick_race_button"),
-          ) {
-            Text(
-              text = "QUICK RACE (25 DRIVERS • AI)",
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-              color = TelemetryTeal,
-            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+              onClick = onQuickRace,
+              shape = CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp),
+              border = BorderStroke(1.5.dp, TelemetryTeal),
+              modifier =
+                Modifier.fillMaxWidth().height(50.dp).testTag("auth_quick_race_button"),
+            ) {
+              Text(
+                text = "QUICK RACE (25 DRIVERS • AI)",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = TelemetryTeal,
+              )
+            }
           }
         }
       }

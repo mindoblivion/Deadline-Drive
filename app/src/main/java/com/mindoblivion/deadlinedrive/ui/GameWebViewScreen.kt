@@ -177,8 +177,9 @@ private class RustbeltJsBridge(
         val obj = JSONObject(json)
         buildMap {
           obj.keys().forEach { k ->
-            when (val v = obj.opt(k)) {
-              null, JSONObject.NULL -> Unit
+            val v = obj.opt(k)
+            if (v == null || v === JSONObject.NULL) return@forEach
+            when (v) {
               is Int -> put(k, v.toLong())
               is Long -> put(k, v)
               is Double -> put(k, v)
@@ -362,6 +363,10 @@ fun GameWebViewScreen(
             override fun onPageFinished(view: WebView, url: String?) {
               super.onPageFinished(view, url)
               pageLoaded = true
+              val currentSettings = latestSettings
+              val unlocked = currentSettings.unlockedVehicleSet()
+              val effectiveChassis =
+                if (currentSettings.preferredChassis in unlocked) currentSettings.preferredChassis else "starter_truck"
               val initJson =
                 JSONObject().apply {
                   put("lobbyId", lobby.id)
@@ -370,6 +375,7 @@ fun GameWebViewScreen(
                   put("callsign", callsign)
                   put("humanCount", lobby.playerCount.coerceAtLeast(1L))
                   put("matchStartAtMs", lobby.matchStartAt?.toDate()?.time ?: 0L)
+                  put("preferredChassis", effectiveChassis)
                 }
               view.evaluateJavascript(
                 "window.RustbeltEngine && window.RustbeltEngine.initMatch($initJson);",

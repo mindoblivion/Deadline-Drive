@@ -55,6 +55,7 @@ data class GameSettings(
   val selectedDecal: String = "none", // "none" | "rally_stripe" | "hazard_band" | "door_badge"
   val tuningPreset: String = "balanced", // "balanced" | "baja_soft" | "highway_stiff"
   val selectedTrack: String = "highway_sprint", // "highway_sprint" | "canyon_night" | "monsoon_salt_flats" | "red_mesa_dusk"
+  val preferredChassis: String = "ranger_raptor",
   val controlOpacity: Float = 0.92f, // 0.55f..1.0f
   val cameraFovOffset: Int = 0, // -6..+10
   val bestTimeHighwaySec: Int = 0,
@@ -203,6 +204,7 @@ class GameSettingsRepository(private val context: Context) {
     val SELECTED_DECAL = stringPreferencesKey("selected_decal")
     val TUNING_PRESET = stringPreferencesKey("tuning_preset")
     val SELECTED_TRACK = stringPreferencesKey("selected_track")
+    val PREFERRED_CHASSIS = stringPreferencesKey("preferred_chassis")
     val CONTROL_OPACITY = floatPreferencesKey("control_opacity")
     val CAM_FOV_OFFSET = intPreferencesKey("cam_fov_offset")
     val BEST_HIGHWAY = intPreferencesKey("best_time_highway")
@@ -252,6 +254,7 @@ class GameSettingsRepository(private val context: Context) {
         selectedDecal = prefs[Keys.SELECTED_DECAL] ?: "none",
         tuningPreset = prefs[Keys.TUNING_PRESET] ?: "balanced",
         selectedTrack = prefs[Keys.SELECTED_TRACK] ?: "highway_sprint",
+        preferredChassis = prefs[Keys.PREFERRED_CHASSIS] ?: "ranger_raptor",
         controlOpacity = (prefs[Keys.CONTROL_OPACITY] ?: 0.92f).coerceIn(0.55f, 1.0f),
         cameraFovOffset = (prefs[Keys.CAM_FOV_OFFSET] ?: 0).coerceIn(-6, 10),
         bestTimeHighwaySec = prefs[Keys.BEST_HIGHWAY] ?: 0,
@@ -300,6 +303,7 @@ class GameSettingsRepository(private val context: Context) {
       prefs[Keys.SELECTED_DECAL] = settings.selectedDecal
       prefs[Keys.TUNING_PRESET] = settings.tuningPreset
       prefs[Keys.SELECTED_TRACK] = settings.selectedTrack
+      prefs[Keys.PREFERRED_CHASSIS] = settings.preferredChassis
       prefs[Keys.CONTROL_OPACITY] = settings.controlOpacity.coerceIn(0.55f, 1.0f)
       prefs[Keys.CAM_FOV_OFFSET] = settings.cameraFovOffset.coerceIn(-6, 10)
       prefs[Keys.BEST_HIGHWAY] = settings.bestTimeHighwaySec

@@ -10,7 +10,10 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.mindoblivion.deadlinedrive.R
+import com.mindoblivion.deadlinedrive.store.StorePlatform
 import com.mindoblivion.deadlinedrive.data.RustbeltRepository
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -42,7 +45,16 @@ fun attemptAutoSignIn(
   onUnauthenticated: () -> Unit,
   scope: CoroutineScope,
 ) {
-  if (Firebase.auth.currentUser != null) {
+  if (!StorePlatform.detect(context).supportsGoogleSignIn) {
+    onUnauthenticated()
+    return
+  }
+  val auth = runCatching { Firebase.auth }.getOrNull()
+  if (auth == null) {
+    onUnauthenticated()
+    return
+  }
+  if (auth.currentUser != null) {
     onAuthSuccess()
     return
   }
@@ -71,7 +83,7 @@ fun attemptAutoSignIn(
       val cred = credentialManager.getCredential(activity, request).credential
       if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
         val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
         onAuthSuccess()
       } else {
         onUnauthenticated()
@@ -92,6 +104,15 @@ fun onGoogleSignInClicked(
   scope: CoroutineScope,
   onAuthCancelled: () -> Unit = {},
 ) {
+  if (!StorePlatform.detect(context).supportsGoogleSignIn) {
+    onAuthError("Google Sign-In is unavailable on this store edition. Use offline racing & garage instead.")
+    return
+  }
+  val auth = runCatching { Firebase.auth }.getOrNull()
+  if (auth == null) {
+    onAuthError("Cloud sign-in is not configured in this build. Use offline racing & garage instead.")
+    return
+  }
   val activity =
     context.findActivity()
       ?: run {
@@ -112,7 +133,7 @@ fun onGoogleSignInClicked(
       val cred = credentialManager.getCredential(activity, request).credential
       if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
         val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-        Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
         onAuthSuccess()
       } else {
         onAuthError("Unexpected credential type")
@@ -120,6 +141,12 @@ fun onGoogleSignInClicked(
     } catch (e: GetCredentialCancellationException) {
       Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
       onAuthCancelled()
+    } catch (e: GetCredentialProviderConfigurationException) {
+      Log.w("Auth", "Google Sign-In provider unavailable: ${e.message}", e)
+      onAuthError("Google Play Services is unavailable on this device. Play offline with full garage access.")
+    } catch (e: NoCredentialException) {
+      Log.w("Auth", "No Google credential available: ${e.message}", e)
+      onAuthError("No Google account found on this device. You can still play offline with full garage access.")
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

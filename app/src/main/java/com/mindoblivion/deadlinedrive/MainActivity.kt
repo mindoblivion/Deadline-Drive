@@ -29,11 +29,13 @@ import com.mindoblivion.deadlinedrive.data.GameSettingsRepository
 import com.mindoblivion.deadlinedrive.data.MatchLobby
 import com.mindoblivion.deadlinedrive.data.RustbeltRepository
 import com.mindoblivion.deadlinedrive.data.UiState
+import com.mindoblivion.deadlinedrive.store.StorePlatform
 import com.mindoblivion.deadlinedrive.ui.AuthScreen
 import com.mindoblivion.deadlinedrive.ui.GameWebViewScreen
 import com.mindoblivion.deadlinedrive.ui.LoadingScreen
 import com.mindoblivion.deadlinedrive.ui.LobbyScreen
 import com.mindoblivion.deadlinedrive.ui.LobbyViewModel
+import com.mindoblivion.deadlinedrive.ui.LocalModeHost
 import com.mindoblivion.deadlinedrive.ui.SettingsScreen
 import com.mindoblivion.deadlinedrive.ui.TitleScreen
 import com.mindoblivion.deadlinedrive.ui.VehicleShowroomScreen
@@ -73,9 +75,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
+fun AppNavigation(auth: FirebaseAuth? = null) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val storeInfo = remember(context) { StorePlatform.detect(context) }
+  val activeAuth =
+    remember(auth, storeInfo.supportsGoogleSignIn) {
+      auth ?: if (storeInfo.supportsGoogleSignIn) runCatching { Firebase.auth }.getOrNull() else null
+    }
   val settingsRepo = remember(context) { GameSettingsRepository(context.applicationContext) }
   val settings by settingsRepo.settingsFlow.collectAsStateWithLifecycle(initialValue = GameSettings())
 
@@ -149,8 +156,8 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
   if (activeSolo != null) {
     GameWebViewScreen(
       lobby = activeSolo,
-      currentUserId = auth.currentUser?.uid ?: "solo_driver",
-      callsign = auth.currentUser?.uid?.let(Callsigns::forSeed) ?: guestCallsign,
+      currentUserId = activeAuth?.currentUser?.uid ?: "solo_driver",
+      callsign = activeAuth?.currentUser?.uid?.let(Callsigns::forSeed) ?: guestCallsign,
       remotePlayers = emptyList(),
       settings = settings,
       onUpdateSettings = updateSettingsGlobal,
@@ -162,24 +169,50 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
     return
   }
 
+  // Amazon Appstore / no-GMS / builds without Firebase config run full local mode with zero login wall.
+  if (activeAuth == null || !storeInfo.supportsGoogleSignIn) {
+    LocalModeHost(
+      settings = settings,
+      storeInfo = storeInfo,
+      onUpdateSettings = updateSettingsGlobal,
+      onResetSettings = resetSettingsGlobal,
+      onStartRace = { soloQuickRaceLobby = it },
+      onReturnToSignIn = null,
+    )
+    return
+  }
+
+  var offlineGarageSelected by remember { mutableStateOf(false) }
   val currentUser by
-    auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    activeAuth.authStateFlow().collectAsStateWithLifecycle(initialValue = activeAuth.currentUser)
   val user = currentUser
   if (user == null) {
-    AuthScreen(
-      onAuthSuccess = {},
-      onQuickRace = {
-        val seed = System.currentTimeMillis() % 900000L + 100000L
-        soloQuickRaceLobby =
-          MatchLobby(
-            id = "solo_$seed",
-            lobbyName = "Solo Quick Race",
-            status = "racing",
-            seed = seed,
-            playerCount = 1L,
-          )
-      },
-    )
+    if (offlineGarageSelected) {
+      LocalModeHost(
+        settings = settings,
+        storeInfo = storeInfo,
+        onUpdateSettings = updateSettingsGlobal,
+        onResetSettings = resetSettingsGlobal,
+        onStartRace = { soloQuickRaceLobby = it },
+        onReturnToSignIn = { offlineGarageSelected = false },
+      )
+    } else {
+      AuthScreen(
+        onAuthSuccess = { offlineGarageSelected = false },
+        onQuickRace = {
+          val seed = System.currentTimeMillis() % 900000L + 100000L
+          soloQuickRaceLobby =
+            MatchLobby(
+              id = "solo_$seed",
+              lobbyName = "Solo Quick Race",
+              status = "racing",
+              seed = seed,
+              playerCount = 1L,
+            )
+        },
+        onEnterOfflineGarage = { offlineGarageSelected = true },
+      )
+    }
   } else {
     val uid = user.uid
     // Privacy: the Google display name is never used as a callsign. A stable generated one
@@ -320,7 +353,7 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
             },
             onEnterLobby = { destination = AppDestination.LOBBY },
             onOpenShowroom = {
-              showroomVehicleId = profile?.preferredChassis ?: "ranger_raptor"
+              showroomVehicleId = profile?.preferredChassis ?: settings.preferredChassis
               returnDestination = AppDestination.TITLE
               destination = AppDestination.SHOWROOM
             },
@@ -333,6 +366,11 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
               destination = AppDestination.LOADING_PREVIEW
             },
             onSignOut = { signOut(credentialManager, scope) },
+            showCloudLobbyButton = storeInfo.supportsCloudLobbies,
+            showSignOutButton = true,
+            editionLabel = storeInfo.editionBadge,
+            localMatchesPlayed = settings.soloMatches,
+            localWins = settings.soloWins,
           )
         }
 
@@ -361,6 +399,7 @@ fun AppNavigation(auth: FirebaseAuth = Firebase.auth) {
             initialVehicleId = showroomVehicleId,
             onUpdateSettings = updateSettings,
             onSelectPreferredVehicle = { chosenId ->
+              updateSettings(settings.copy(preferredChassis = chosenId))
               lobbyViewModel.updateDriverPreferences(
                 profile?.callsign ?: defaultCallsign,
                 chosenId,

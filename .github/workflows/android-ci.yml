@@ -224,6 +224,27 @@ jobs:
             app/build/outputs/bundle/release/*.aab
           retention-days: 7
 
+      - name: Build Amazon Appstore release APK (R8)
+        run: ./gradlew assembleRelease -PstoreTarget=amazon --stacktrace
+
+      - name: Upload Amazon release APK (throwaway key)
+        if: steps.signing.outputs.real != 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: app-amazon-release-NOT-FOR-STORE
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload Amazon release APK (signed)
+        if: steps.signing.outputs.real == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: app-amazon-release-signed
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Upload test reports on failure
         if: failure()
         uses: actions/upload-artifact@v5
